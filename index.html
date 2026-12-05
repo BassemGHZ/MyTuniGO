@@ -14907,24 +14907,49 @@ function adminRefresh(){ switchAdminTab(currentAdminTab); showToast('📊 Donné
    NPS, trafic, fraude, disponibilité…) retirés : voir la liste « non mesuré »
    dans l'état du projet. */
 const ADMIN_KPI_PERIODS = [
-  ['month', 'Ce mois'], ['30d', '30 derniers jours'], ['lastmonth', 'Mois dernier'],
-  ['year', 'Cette année'], ['all', 'Depuis le début'],
+  ['Jour',    [['today', "Aujourd'hui"], ['yesterday', 'Hier']]],
+  ['Semaine', [['week', 'Cette semaine'], ['lastweek', 'Semaine dernière'], ['7d', '7 derniers jours']]],
+  ['Mois',    [['month', 'Ce mois'], ['lastmonth', 'Mois dernier'], ['30d', '30 derniers jours']]],
+  ['Plus',    [['year', 'Cette année'], ['all', 'Depuis le début']]],
 ];
+// Retourne [début, fin exclue, début de la période de comparaison (null = juste avant, même durée), libellé comparaison]
 function adminKpiRange(key){
-  const now = new Date();
-  const sod = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const tomorrow = new Date(sod(now).getTime() + 86400000);
-  if(key === '30d') return [new Date(tomorrow.getTime() - 30*86400000), tomorrow];
-  if(key === 'lastmonth') return [new Date(now.getFullYear(), now.getMonth()-1, 1), new Date(now.getFullYear(), now.getMonth(), 1)];
-  if(key === 'year') return [new Date(now.getFullYear(), 0, 1), tomorrow];
-  if(key === 'all') return [new Date(2026, 0, 1), tomorrow];
-  return [new Date(now.getFullYear(), now.getMonth(), 1), tomorrow];
+  const now = new Date(), D = 86400000;
+  const sod = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrow = new Date(sod.getTime() + D);
+  const monday = new Date(sod.getTime() - ((sod.getDay() + 6) % 7) * D);
+  const days = n => new Date(sod.getTime() - n * D);
+  switch(key){
+    case 'today':     return [sod, tomorrow, null, 'vs hier'];
+    case 'yesterday': return [days(1), sod, null, 'vs avant-hier'];
+    case 'week':      return [monday, tomorrow, new Date(monday.getTime() - 7*D), 'vs sem. préc. (mêmes jours)'];
+    case 'lastweek':  return [new Date(monday.getTime() - 7*D), monday, null, 'vs semaine d\'avant'];
+    case '7d':        return [days(6), tomorrow, null, 'vs 7 jours préc.'];
+    case '30d':       return [days(29), tomorrow, null, 'vs 30 jours préc.'];
+    case 'lastmonth': return [new Date(now.getFullYear(), now.getMonth()-1, 1), new Date(now.getFullYear(), now.getMonth(), 1), new Date(now.getFullYear(), now.getMonth()-2, 1), 'vs mois d\'avant'];
+    case 'year':      return [new Date(now.getFullYear(), 0, 1), tomorrow, new Date(now.getFullYear()-1, 0, 1), 'vs même période an préc.'];
+    case 'all':       return [new Date(2026, 0, 1), tomorrow, null, ''];
+    default:          return [new Date(now.getFullYear(), now.getMonth(), 1), tomorrow, new Date(now.getFullYear(), now.getMonth()-1, 1), 'vs même période mois préc.'];
+  }
+}
+const ADMIN_KPI_GRAINS = [['day', 'Par jour', '30 derniers jours'], ['week', 'Par semaine', '12 dernières semaines'], ['month', 'Par mois', '12 derniers mois']];
+function adminKpiDefaultGrain(period){
+  if(['today','yesterday','7d','30d'].includes(period)) return 'day';
+  if(['week','lastweek'].includes(period)) return 'week';
+  return 'month';
 }
 async function buildAdminOverviewLive(content){
   const period = appState.adminKpiPeriod || 'month';
-  const [from, to] = adminKpiRange(period);
+  const grain = appState.adminKpiGrain || adminKpiDefaultGrain(period);
+  const [from, to, prevFrom, cmpLbl] = adminKpiRange(period);
   content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Calcul des indicateurs…</div>';
-  const { data, error } = await _sb.rpc('fn_admin_kpis', { p_from: from.toISOString(), p_to: to.toISOString() });
+  const kpiArgs = { p_from: from.toISOString(), p_to: to.toISOString() };
+  if(prevFrom) kpiArgs.p_prev_from = prevFrom.toISOString();
+  const [kpiRes, serRes] = await Promise.all([
+    _sb.rpc('fn_admin_kpis', kpiArgs),
+    _sb.rpc('fn_admin_kpi_series', { p_grain: grain }),
+  ]);
+  const { data, error } = kpiRes;
   if(error){ content.innerHTML = '<div style="padding:24px;color:#cc0000;">Erreur : '+escHtml(error.message)+'</div>'; return; }
   const cur = data.current || {}, prev = data.previous || {}, now = data.now || {};
   const compare = period !== 'all';
@@ -14952,10 +14977,10 @@ async function buildAdminOverviewLive(content){
     if(!compare || c == null || p == null) return '';
     let txt, diff;
     if(kind === 'rate'){ diff = c - p; txt = (diff >= 0 ? '+' : '') + (Math.round(diff*1000)/10).toLocaleString('fr-FR') + ' pt'; }
-    else { if(!p) return '<span style="color:#6b7280;">nouveau vs période précédente</span>'; diff = (c - p) / p; txt = (diff >= 0 ? '+' : '') + Math.round(diff*100) + ' %'; }
-    if(Math.abs(diff) < 1e-9) return '<span style="color:#6b7280;">= période précédente</span>';
+    else { if(!p) return `<span style="color:#6b7280;">nouveau ${cmpLbl}</span>`; diff = (c - p) / p; txt = (diff >= 0 ? '+' : '') + Math.round(diff*100) + ' %'; }
+    if(Math.abs(diff) < 1e-9) return `<span style="color:#6b7280;">= ${cmpLbl.replace(/^vs /,'')}</span>`;
     const good = lowerIsBetter ? diff < 0 : diff > 0;
-    return `<span style="color:${good ? '#1a7e4f' : '#c00000'};font-weight:600;">${diff > 0 ? '▲' : '▼'} ${txt}</span> <span style="color:#9ca3af;">vs période préc.</span>`;
+    return `<span style="color:${good ? '#1a7e4f' : '#c00000'};font-weight:600;">${diff > 0 ? '▲' : '▼'} ${txt}</span> <span style="color:#9ca3af;">${cmpLbl}</span>`;
   };
   const card = (label, value, sub, d) => `<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:16px;">
       <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#6b7280;margin-bottom:6px;">${label}</div>
@@ -14963,9 +14988,27 @@ async function buildAdminOverviewLive(content){
       <div style="font-size:12px;color:#6b7280;line-height:1.5;">${sub || ''}</div>
       ${d ? `<div style="font-size:12px;margin-top:6px;">${d}</div>` : ''}
     </div>`;
-  const series = Array.isArray(data.series) ? data.series : [];
+  // Courbe : par jour / semaine / mois (fn_admin_kpi_series) ; repli sur les 12 mois de fn_admin_kpis
+  const MOIS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+  let series, serGrain;
+  if(!serRes.error && serRes.data && Array.isArray(serRes.data.points)){
+    serGrain = serRes.data.grain;
+    series = serRes.data.points.map(p => ({ key: p.start, gmv: p.gmv, revenue: p.revenue, stays: p.stays, excursions: p.excursions, requests: p.requests }));
+  } else {
+    serGrain = 'month';
+    series = (Array.isArray(data.series) ? data.series : []).map(s => ({ key: s.month + '-01', gmv: s.gmv, revenue: s.revenue }));
+  }
   const maxG = Math.max(1, ...series.map(s => N(s.gmv)));
-  const monthLbl = m => { const [y, mo] = m.split('-'); return ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'][+mo-1] + (mo === '01' ? ' ' + y.slice(2) : ''); };
+  const serLbl = (key, i) => { const [y, mo, d] = key.split('-');
+    if(serGrain === 'month') return MOIS[+mo-1] + (mo === '01' ? ' ' + y.slice(2) : '');
+    if(serGrain === 'week') return 'sem. ' + (+d) + ' ' + MOIS[+mo-1];
+    return (i % 5 === 0 || i === series.length - 1) ? (+d) + ' ' + MOIS[+mo-1] : ''; };
+  const serTitle = (key) => { const [y, mo, d] = key.split('-');
+    if(serGrain === 'month') return MOIS[+mo-1] + ' ' + y;
+    if(serGrain === 'week') return 'Semaine du ' + (+d) + ' ' + MOIS[+mo-1] + ' ' + y;
+    return new Date(+y, +mo-1, +d).toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long' }); };
+  const kLbl = v => { v = N(v); return !v ? '' : v >= 1000 ? Math.round(v/100)/10 + ' k€' : Math.round(v) + ' €'; };
+  const grainInfo = ADMIN_KPI_GRAINS.find(g => g[0] === serGrain) || ADMIN_KPI_GRAINS[2];
   const recent = Array.isArray(data.recent) ? data.recent : [];
   const stBadge = st => { const c = {confirmée:['#e8f9f0','#1a7e4f'], terminée:['#f1f3f5','#6b7280'], annulée:['#fff0f0','#c00000']}[st] || ['#f5f5f5','#6b7280'];
     return `<span style="background:${c[0]};color:${c[1]};font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;white-space:nowrap;">${escHtml((st||'').toUpperCase())}</span>`; };
@@ -14981,11 +15024,14 @@ async function buildAdminOverviewLive(content){
   <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
     <div>
       <div style="font-size:20px;font-weight:800;color:#111827;">Vue d'ensemble</div>
-      <div style="font-size:13px;color:#6b7280;">Toute la plateforme · du ${fmtFrom} au ${fmtTo}${compare ? ' · comparé à la période précédente de même durée' : ''}</div>
+      <div style="font-size:13px;color:#6b7280;">Toute la plateforme · ${fmtFrom === fmtTo ? 'le ' + fmtFrom : 'du ' + fmtFrom + ' au ' + fmtTo}${compare && cmpLbl ? ' · comparé ' + cmpLbl.replace(/^vs /,'à : ') : ''}</div>
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-      ${ADMIN_KPI_PERIODS.map(([key, label]) => `<button onclick="appState.adminKpiPeriod='${key}';buildAdminOverviewLive(document.getElementById('admin-content'))"
-        style="padding:7px 12px;border-radius:8px;font-size:12.5px;font-weight:700;cursor:pointer;border:1px solid ${key===period?'#003580':'#d1d5db'};background:${key===period?'#003580':'#fff'};color:${key===period?'#fff':'#374151'};">${label}</button>`).join('')}
+      ${ADMIN_KPI_PERIODS.map(([grp, items]) => `<div style="display:flex;align-items:center;gap:4px;padding:3px;border:1px solid #e8ecf0;border-radius:10px;background:#f8fafc;">
+        <span style="font-size:10.5px;font-weight:700;color:#9ca3af;text-transform:uppercase;padding:0 4px;">${grp}</span>
+        ${items.map(([key, label]) => `<button onclick="appState.adminKpiPeriod='${key}';appState.adminKpiGrain=null;buildAdminOverviewLive(document.getElementById('admin-content'))"
+          style="padding:6px 10px;border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ${key===period?'#003580':'transparent'};background:${key===period?'#003580':'transparent'};color:${key===period?'#fff':'#374151'};">${label}</button>`).join('')}
+      </div>`).join('')}
     </div>
   </div>
 
@@ -15004,19 +15050,23 @@ async function buildAdminOverviewLive(content){
 
   <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;margin-bottom:24px;">
     <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-      <div style="font-size:14px;font-weight:800;color:#003580;">GMV et revenu, 12 derniers mois</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="font-size:14px;font-weight:800;color:#003580;">GMV et revenu, ${grainInfo[2]}</div>
+        <div style="display:flex;gap:4px;">${ADMIN_KPI_GRAINS.map(([g, l]) => `<button onclick="appState.adminKpiGrain='${g}';buildAdminOverviewLive(document.getElementById('admin-content'))"
+          style="padding:4px 10px;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${g===serGrain?'#003580':'#d1d5db'};background:${g===serGrain?'#e8f0fb':'#fff'};color:${g===serGrain?'#003580':'#374151'};">${l}</button>`).join('')}</div>
+      </div>
       <div style="font-size:12px;color:#6b7280;"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#9cc3f0;margin-right:4px;"></span>GMV <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#003580;margin:0 4px 0 12px;"></span>Revenu MyTunigo</div>
     </div>
-    <div style="display:grid;grid-template-columns:repeat(${Math.max(series.length,1)},minmax(0,1fr));gap:6px;align-items:end;height:170px;">
-      ${series.map(s => `<div title="${monthLbl(s.month)} : GMV ${eur(s.gmv)} · revenu ${eur2(s.revenue)}" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;">
-          <div style="font-size:10px;color:#6b7280;margin-bottom:3px;white-space:nowrap;">${N(s.gmv) ? Math.round(N(s.gmv)/100)/10 + ' k€' : ''}</div>
+    <div style="display:grid;grid-template-columns:repeat(${Math.max(series.length,1)},minmax(0,1fr));gap:${serGrain==='day'?2:6}px;align-items:end;height:170px;">
+      ${series.map(s => `<div title="${serTitle(s.key)} : GMV ${eur(s.gmv)} · revenu ${eur2(s.revenue)}${s.stays != null ? ` · ${N(s.stays)} séjour(s), ${N(s.excursions)} excursion(s), ${N(s.requests)} demande(s)` : ''}" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;">
+          <div style="font-size:${serGrain==='day'?8.5:10}px;color:#6b7280;margin-bottom:3px;white-space:nowrap;">${serGrain==='day' ? '' : kLbl(s.gmv)}</div>
           <div style="width:100%;max-width:38px;background:#9cc3f0;border-radius:4px 4px 0 0;height:${Math.round(N(s.gmv)/maxG*130)}px;position:relative;">
             <div style="position:absolute;bottom:0;left:0;right:0;background:#003580;border-radius:4px 4px 0 0;height:${Math.round(N(s.revenue)/maxG*130)}px;"></div>
           </div>
         </div>`).join('')}
     </div>
-    <div style="display:grid;grid-template-columns:repeat(${Math.max(series.length,1)},minmax(0,1fr));gap:6px;margin-top:6px;">
-      ${series.map(s => `<div style="font-size:10.5px;color:#6b7280;text-align:center;">${monthLbl(s.month)}</div>`).join('')}
+    <div style="display:grid;grid-template-columns:repeat(${Math.max(series.length,1)},minmax(0,1fr));gap:${serGrain==='day'?2:6}px;margin-top:6px;">
+      ${series.map((s, i) => `<div style="font-size:10.5px;color:#6b7280;text-align:center;white-space:nowrap;overflow:visible;">${serLbl(s.key, i)}</div>`).join('')}
     </div>
   </div>
 
@@ -15070,6 +15120,7 @@ async function buildAdminOverviewLive(content){
       <li>Taux d'occupation = nuits payées dans la période ÷ (annonces en ligne aujourd'hui × jours de la période).</li>
       <li>Taux d'acceptation = demandes acceptées ÷ demandes tranchées par l'hôte (acceptées, refusées par lui ou restées sans réponse).</li>
       <li>Taux d'annulation = séjours payés puis annulés ÷ séjours payés sur la période.</li>
+      <li>Comparaison : « Aujourd'hui » vs hier ; « Cette semaine » (lundi → aujourd'hui) vs les mêmes jours de la semaine précédente ; « Ce mois » et « Cette année » vs la même période du mois ou de l'année précédente ; les autres vs la période de même durée juste avant. Heure de Tunis pour la courbe.</li>
       <li>Le paiement étant encore en mode test, ces montants ne correspondent pas encore à de l'argent encaissé.</li>
     </ul>
   </details>`;
