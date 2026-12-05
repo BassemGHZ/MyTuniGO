@@ -4794,6 +4794,13 @@ function requestDateCellHTML(req){
   </div>`;
 }
 
+// Tri des réservations annulées : la plus récemment annulée en premier
+// (les anciennes annulations sans date en dernier).
+function byCancelDateDesc(a, b){
+  const ta = a.cancelledAt ? new Date(a.cancelledAt).getTime() : 0;
+  const tb = b.cancelledAt ? new Date(b.cancelledAt).getTime() : 0;
+  return tb - ta;
+}
 function fmtDateTimeFR(iso){
   if(!iso) return '—';
   const d = new Date(iso);
@@ -6271,6 +6278,7 @@ async function loadReservations(container){
       _checkinTime: ann.checkin || (h?h.checkin:'') || '15:00',
       _policy: ann.cancellation || 'flexible',
       cancelReason: r.cancel_reason || null,
+      cancelledAt: r.cancelled_at || null,
       refundAmount: r.refund_amount,
     };
   });
@@ -6309,6 +6317,7 @@ async function loadReservations(container){
         meetingTime: ex.meeting_time || '',
         _policy: ex.free_cancellation ? 'flexible' : 'strict',
         cancelReason: b.cancel_reason || null,
+        cancelledAt: b.cancelled_at || null,
         refundAmount: b.refund_amount,
       };
     });
@@ -6337,7 +6346,7 @@ function buildReservations(){
 
   const tabs=['toutes','en attente','acceptée','confirmée','terminée','refusée','annulée','expirée'];
   const filt=appState.resaFilter||'toutes';
-  const list=appState.reservations.filter(r=>filt==='toutes'||r.status===filt).slice().sort(compareGuestReservations);
+  const list=appState.reservations.filter(r=>filt==='toutes'||r.status===filt).slice().sort(filt==='annulée' ? byCancelDateDesc : compareGuestReservations);
   const statusColor={confirmée:'#0d9e6e',terminée:'#6c757d',annulée:'#cc0000','en attente':'#e6a800',refusée:'#cc0000',acceptée:'#0071c2',expirée:'#6c757d'};
   const statusBg={confirmée:'#e8f9f0',terminée:'#f1f3f5',annulée:'#fff0f0','en attente':'#fff8e0',refusée:'#fff0f0',acceptée:'#e8f4ff',expirée:'#f1f3f5'};
   const toPay = appState.reservations.filter(r=>r.status==='acceptée' && timeLeftLabel(r.paymentDeadline));
@@ -6454,7 +6463,7 @@ function buildReservations(){
                   <button onclick="openCancelModal('logement','${r._dbId}')" style="background:#fff0f0;color:var(--red);padding:7px 14px;border-radius:var(--r-md);font-size:13px;font-weight:600;border:1px solid #ffcccc;cursor:pointer;">Annuler la demande</button>
                 `:''}
                 ${r.status==='annulée'?`
-                  <span style="font-size:12px;color:var(--gray-400);">Annulée</span>
+                  <span style="font-size:12px;color:var(--gray-400);">Annulée${r.cancelledAt?' le '+fmtDateTimeFR(r.cancelledAt):''}</span>
                   ${r.cancelReason?`<span style="font-size:11px;color:var(--gray-400);max-width:180px;text-align:right;">Motif : ${escHTML(r.cancelReason)}</span>`:''}
                 `:''}
               </div>
@@ -11524,7 +11533,9 @@ async function loadBookingRequests(container){
       paymentDeadline: r.payment_deadline||null,
       refusedReason: r.expired_reason||null,
       bookingCode: r.booking_code||null,
-      createdAt: r.created_at||null
+      createdAt: r.created_at||null,
+      cancelledAt: r.cancelled_at||null,
+      cancelReason: r.cancel_reason||null
     };
   });
   const _nets = await fetchHostNets('logement', all);
@@ -11542,7 +11553,8 @@ async function loadBookingRequests(container){
     .filter(r=>!annonceFilterId || r.annonceId===annonceFilterId)
     // Tri par date d'arrivée : les arrivées à venir d'abord, la plus proche
     // en premier ; les arrivées déjà passées ensuite (la plus récente d'abord).
-    .sort(compareByArrival);
+    // Onglet « Annulées » : la plus récemment annulée en premier.
+    .sort(filter==='cancelled' ? byCancelDateDesc : compareByArrival);
   // Les compteurs (titre + onglets) portent sur le même périmètre que la
   // liste affichée : uniquement l'annonce sélectionnée quand on arrive
   // depuis le bouton "📨 Réservations" d'une annonce, sinon toutes.
@@ -11614,6 +11626,7 @@ async function loadBookingRequests(container){
               ${conflictOf(req)?`<div style="font-size:12.5px;color:var(--red);font-weight:700;margin-bottom:8px;">⚠️ Ces dates chevauchent la demande de ${conflictOf(req).guestName} (${conflictOf(req).status==='confirmée'?'confirmée':'acceptée, paiement en cours'}). Vous ne pouvez pas accepter celle-ci${conflictOf(req).status==='acceptée'?" tant que l'autre n'a pas expiré":''}.</div>`:''}
               ${req.status==='confirmée'?bookingCodeHTML(req.bookingCode,'host-logement'):''}
               ${req.status==='acceptée'?`<div style="font-size:12.5px;color:#0071c2;font-weight:700;margin-bottom:8px;">💳 Vous avez accepté — le voyageur a jusqu'au ${fmtDateTimeFR(req.paymentDeadline)} pour payer. Les dates restent bloquées jusque-là.</div>`:''}
+              ${req.status==='annulée'?`<div style="font-size:12.5px;color:#cc0000;margin-bottom:8px;">❌ Annulée${req.cancelledAt?' le '+fmtDateTimeFR(req.cancelledAt):''}${req.cancelReason?` · <span style="color:var(--gray-500);">${escHTML(req.cancelReason)}</span>`:''}</div>`:''}
               ${req.status==='refusée'&&req.refusedReason==='dates_taken'?`<div style="font-size:12.5px;color:var(--gray-500);margin-bottom:8px;">Refusée automatiquement : ces dates ont été réservées par un autre voyageur.</div>`:''}
               ${req.status==='expirée'?`<div style="font-size:12.5px;color:var(--gray-500);margin-bottom:8px;">${req.refusedReason==='no_host_reply'?"Expirée : la date d'arrivée est passée sans réponse de votre part.":req.refusedReason==='checkin_passed'?"Expirée : le voyageur n'a pas payé avant la date d'arrivée.":"Expirée : le voyageur n'a pas payé sous 24h. Les dates ont été libérées."}</div>`:''}
               ${req.message?`<div style="background:#f9f9ff;border-left:3px solid var(--blue-l);padding:10px 14px;border-radius:0 var(--r-md) var(--r-md) 0;font-size:13px;color:var(--gray-700);font-style:italic;line-height:1.6;">"${req.message}"</div>`:''}
