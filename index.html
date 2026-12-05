@@ -2024,6 +2024,28 @@ const _sb = window.supabase.createClient(
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk'
 );
 
+// SEC-005 (05/12/2026) : l'e-mail et le téléphone de contact des hôtes et
+// prestataires (et les modifications en attente d'une annonce, qui peuvent les
+// contenir) ne sont plus lisibles par le public. Les requêtes listent donc les
+// colonnes publiques au lieu de select('*'), et le propriétaire ou l'admin
+// récupère les champs privés par fn_listing_private.
+const ANN_PUBLIC_COLS = 'id,ref,user_id,type,type_label,emoji,name,description,city,country,address,zip,lat,lng,price_night,price_week,price_month,stars,rooms,bathrooms,capacity,amenities,checkin,checkout,cancellation,min_stay,max_stay,contact_firstname,contact_lastname,status,created_at,photos,size,access,discount_percent,promo_expires_at,governorate,founder_since,weekly_discount_percent,monthly_discount_percent';
+const EXC_PUBLIC_COLS = 'id,owner_id,title,category,category_label,description,highlights,included,not_included,what_to_bring,meeting_point,meeting_time,meeting_time_end,schedule,city,country,duration,price,base_price,price_type,max_participants,min_age,difficulty,languages,photos,availability,status,discount,free_cancel,featured,rating,review_count,created_at,updated_at,ref,contact_firstname,contact_lastname,instant_book,free_cancellation,includes,pay_on_site,address,governorate,zip,lat,lng';
+async function withListingPrivate(kind, rows){
+  const list = (rows||[]).filter(Boolean);
+  if(!list.length || !auth?.currentUser) return rows;
+  const { data, error } = await _sb.rpc('fn_listing_private', { p_kind: kind, p_ids: list.map(r=>r.id) });
+  if(error){ console.warn('fn_listing_private', error.message); return rows; }
+  const byId = new Map((data||[]).map(d=>[d.id, d]));
+  list.forEach(r=>{
+    const p = byId.get(r.id);
+    r.contact_email = p ? p.contact_email : (r.contact_email ?? null);
+    r.contact_phone = p ? p.contact_phone : (r.contact_phone ?? null);
+    if(kind==='annonce') r.pending_changes = p ? p.pending_changes : (r.pending_changes ?? null);
+  });
+  return rows;
+}
+
 // Mot de passe refusé par Supabase Auth (règles de complexité ou mot de passe
 // présent dans des fuites connues) : message en français plutôt qu'en anglais.
 const WEAK_PASSWORD_MSG = "Ce mot de passe n'est pas assez sûr : il est trop simple ou apparaît dans des fuites de données connues. Choisissez-en un autre (au moins 8 caractères, avec lettres et chiffres).";
@@ -6022,7 +6044,7 @@ async function annPublish(){
   let annData = null;
   try {
     // Insert via SDK Supabase (utilisateur authentifié, RLS autorise)
-    const { data, error } = await _sb.from('annonces').insert([payload]).select().single();
+    const { data, error } = await _sb.from('annonces').insert([payload]).select('id').single();
     if(error) throw new Error(friendlyDbError(error.message));
     annData = data;
 
@@ -6811,9 +6833,10 @@ async function loadMesAnnonces(container){
   if(!auth.currentUser){navigate('home');return;}
 
   const { data, error } = await _sb.from('annonces')
-    .select('*')
+    .select(ANN_PUBLIC_COLS)
     .eq('user_id', auth.currentUser.id)
     .order('created_at', {ascending:false});
+  if(data) await withListingPrivate('annonce', data);
 
   if(error){
     if(container){container.innerHTML = '<div style="padding:24px;color:red;">Erreur : '+error.message+'</div>';}
@@ -6881,9 +6904,10 @@ async function loadMesAnnonces(container){
 
   // --- Mes excursions (prestataire) ---
   const { data: excData, error: excErr } = await _sb.from('excursions')
-    .select('*')
+    .select(EXC_PUBLIC_COLS)
     .eq('owner_id', auth.currentUser.id)
     .order('created_at', {ascending:false});
+  if(excData) await withListingPrivate('excursion', excData);
 
   if(excErr){
     console.warn('Erreur chargement mes excursions:', excErr.message);
@@ -9966,7 +9990,8 @@ async function loadAnnonceEditOwner(container, id){
   if(!annId){navigate('mesannonces');return;}
   appState.selectedAnnonceEditId = annId;
 
-  const { data: a, error } = await _sb.from('annonces').select('*').eq('id', annId).maybeSingle();
+  const { data: a, error } = await _sb.from('annonces').select(ANN_PUBLIC_COLS).eq('id', annId).maybeSingle();
+  if(a) await withListingPrivate('annonce', [a]);
   if(error || !a){ showToast('Annonce introuvable','var(--red)'); navigate('mesannonces'); return; }
   if(auth.currentUser && a.user_id && a.user_id!==auth.currentUser.id){ showToast("Cette annonce ne vous appartient pas",'var(--red)'); navigate('mesannonces'); return; }
 
@@ -11909,7 +11934,8 @@ async function handleExcursionBookingRequest(reqId, decision, hostMessage){
 async function loadManageExcursions(container){
   if(!auth.currentUser){navigate('home');return;}
   const { data, error } = await _sb.from('excursions')
-    .select('*').eq('owner_id', auth.currentUser.id).order('created_at',{ascending:false});
+    .select(EXC_PUBLIC_COLS).eq('owner_id', auth.currentUser.id).order('created_at',{ascending:false});
+  if(data) await withListingPrivate('excursion', data);
   if(error){ if(container){container.innerHTML='<div style="padding:24px;color:red;">Erreur : '+error.message+'</div>';} return; }
 
   appState._manageExcursions = data||[];
@@ -11986,7 +12012,8 @@ async function loadExcursionEdit(container, id){
   if(!excId){navigate('manage-excursions');return;}
   appState.selectedExcursionEditId = excId;
 
-  const { data: e, error } = await _sb.from('excursions').select('*').eq('id', excId).maybeSingle();
+  const { data: e, error } = await _sb.from('excursions').select(EXC_PUBLIC_COLS).eq('id', excId).maybeSingle();
+  if(e) await withListingPrivate('excursion', [e]);
   if(error || !e){ showToast('Excursion introuvable','var(--red)'); navigate('manage-excursions'); return; }
 
   appState.excEditData = {
@@ -13938,9 +13965,10 @@ async function buildAdminAnnonces(content){
   content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Chargement des annonces…</div>';
 
   const [{ data, error }, { data: delReqs }] = await Promise.all([
-    _sb.from('annonces').select('*').order('created_at', {ascending: false}),
+    _sb.from('annonces').select(ANN_PUBLIC_COLS).order('created_at', {ascending: false}),
     _sb.from('deletion_requests').select('*').eq('item_type','annonce').eq('status','en attente')
   ]);
+  if(data) await withListingPrivate('annonce', data);
 
   if(error){
     content.innerHTML = '<div style="padding:24px;color:red;">Erreur : '+error.message+'</div>';
@@ -14345,9 +14373,10 @@ async function buildAdminExcursions(content){
   content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Chargement des excursions…</div>';
 
   const [{ data, error }, { data: delReqs }] = await Promise.all([
-    _sb.from('excursions').select('*').order('created_at', {ascending: false}),
+    _sb.from('excursions').select(EXC_PUBLIC_COLS).order('created_at', {ascending: false}),
     _sb.from('deletion_requests').select('*').eq('item_type','excursion').eq('status','en attente')
   ]);
+  if(data) await withListingPrivate('excursion', data);
 
   if(error){
     content.innerHTML = '<div style="padding:24px;color:red;">Erreur : '+error.message+'</div>';
@@ -15715,7 +15744,7 @@ _sb.auth.getSession().then(async ({ data: { session } }) => {
 /* ===================== CHARGEMENT DES ANNONCES PUBLIÉES (Supabase) ===================== */
 async function loadPublishedAnnonces(){
   try{
-    const { data, error } = await _sb.from('annonces').select('*').eq('status','publiée').order('created_at',{ascending:false});
+    const { data, error } = await _sb.from('annonces').select(ANN_PUBLIC_COLS).eq('status','publiée').order('created_at',{ascending:false});
     if(error){ console.warn('Erreur chargement annonces publiées:', error.message); return; }
 
     // Vraie moyenne + nombre d'avis par annonce (au lieu de 0 codé en dur)
@@ -15814,7 +15843,7 @@ loadPublishedAnnonces();
 
 async function loadPublishedExcursions(){
   try{
-    const { data, error } = await _sb.from('excursions').select('*').eq('status','publiée').order('created_at',{ascending:false});
+    const { data, error } = await _sb.from('excursions').select(EXC_PUBLIC_COLS).eq('status','publiée').order('created_at',{ascending:false});
     if(error){ console.warn('Erreur chargement excursions publiées:', error.message); return; }
 
     (data||[]).forEach(e => {
