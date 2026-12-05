@@ -14020,7 +14020,7 @@ function switchAdminTab(tab){
 
   if(tab==='overview') buildAdminOverviewLive(content);
   else if(tab==='business') buildAdminBusinessLive(content);
-  else if(tab==='acquisition') content.innerHTML = buildAdminAcquisition(KPIS,fmt,fmtPct,trend,kpiCard,secHeader);
+  else if(tab==='acquisition') buildAdminAcquisitionLive(content);
   else if(tab==='reservations') content.innerHTML = buildAdminReservations(KPIS,upcomingResa,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
   else if(tab==='hosts') content.innerHTML = buildAdminHosts(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
   else if(tab==='quality') content.innerHTML = buildAdminQuality(KPIS,fmt,fmtPct,trend,kpiCard,secHeader);
@@ -15294,34 +15294,177 @@ async function buildAdminBusinessLive(content){
     </ul>
   </details>`;
 }
-function buildAdminAcquisition(KPIS,fmt,fmtPct,trend,kpiCard,secHeader){
-  return `${secHeader('📈','KPI Acquisition','Trafic & croissance utilisateurs','linear-gradient(135deg,#4c1d95,#7b61ff)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('Sessions',fmt(KPIS.sessions),'+22% MoM',trend(KPIS.sessions,0.15),'#7b61ff',true)}
-    ${kpiCard('Trafic organique',fmtPct(KPIS.organicPct),'Part SEO',trend(KPIS.organicPct,0.05),'#1a7e4f',true)}
-    ${kpiCard('Trafic payant',fmtPct(KPIS.paidPct),'Part Ads',trend(KPIS.paidPct,0.08),'#e6a800',false)}
-    ${kpiCard('CPC','€'+KPIS.cpc.toFixed(2),'-€0.12 MoM',trend(KPIS.cpc,0.1),'#1a7e4f',false)}
-    ${kpiCard('CPA','€'+KPIS.cpa.toFixed(2),'-€3 vs objectif',trend(KPIS.cpa,0.1),'#0071c2',false)}
-    ${kpiCard('Conv. visite→inscription',fmtPct(KPIS.convVisitInscription),'+0.4pt MoM',trend(KPIS.convVisitInscription,0.1),'#7b61ff',true)}
-    ${kpiCard('Conv. visite→resa',fmtPct(KPIS.convVisitResa),'+0.3pt MoM',trend(KPIS.convVisitResa,0.12),'#0071c2',true)}
-    ${kpiCard('Taux de rebond',fmtPct(KPIS.bounceRate),'-2.1pt (amélioration)',trend(KPIS.bounceRate,0.08),'#1a7e4f',false)}
-    ${kpiCard('Pages / session',KPIS.pagesPerSession.toFixed(1),'+0.6 vs mois dernier',trend(KPIS.pagesPerSession,0.1),'#0071c2',true)}
-  </div>
-  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:20px;">
-    <div style="font-size:14px;font-weight:800;margin-bottom:14px;">📡 Sources de trafic</div>
-    <div style="display:flex;flex-direction:column;gap:10px;">
-      ${[['SEO / Organique',54.2,'#1a7e4f'],['Google Ads',18.4,'#e6a800'],['Social Media',10.2,'#7b61ff'],['Direct',9.8,'#0071c2'],['Referral',7.4,'#ff6b35']].map(([s,p,c])=>`
-      <div style="display:flex;align-items:center;gap:12px;">
-        <div style="width:120px;font-size:13px;font-weight:600;">${s}</div>
-        <div style="flex:1;background:#f1f5f9;border-radius:20px;height:10px;overflow:hidden;">
-          <div style="width:${p}%;height:100%;background:${c};border-radius:20px;transition:width .5s;"></div>
-        </div>
-        <div style="width:44px;text-align:right;font-size:13px;font-weight:700;">${p}%</div>
+/* ── Onglet Acquisition : données réelles (fn_admin_acquisition, administrateurs) ──
+   Sans outil d'analytics : inscriptions, parcours des inscrits, nouveaux
+   clients payants, nouveaux hôtes. Trafic, sources, rebond, CPC/CPA :
+   « non mesuré » (voir la todo du projet). */
+async function buildAdminAcquisitionLive(content){
+  const period = appState.adminKpiPeriod || 'month';
+  const grain = appState.adminKpiGrain || adminKpiDefaultGrain(period);
+  const [from, to, prevFrom, cmpLbl] = adminKpiRange(period);
+  content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Calcul des indicateurs d\'acquisition…</div>';
+  const args = { p_from: from.toISOString(), p_to: to.toISOString(), p_grain: grain };
+  if(prevFrom) args.p_prev_from = prevFrom.toISOString();
+  const { data, error } = await _sb.rpc('fn_admin_acquisition', args);
+  if(error){ content.innerHTML = '<div style="padding:24px;color:#cc0000;">Erreur : '+escHtml(error.message)+'</div>'; return; }
+  const cur = data.current || {}, prev = data.previous || {}, tot = data.totals || {};
+  const compare = period !== 'all';
+  const N = v => Number(v) || 0;
+  const int = v => N(v).toLocaleString('fr-FR');
+  const pct = v => v == null ? '—' : (Math.round(v*1000)/10).toLocaleString('fr-FR') + ' %';
+  const ratio = (a, b) => N(b) > 0 ? N(a) / N(b) : null;
+  const k = p => ({
+    signups: N(p.signups), requested: ratio(p.cohort_requested, p.signups), paid: ratio(p.cohort_paid, p.signups),
+    days: p.days_to_first_request == null ? null : N(p.days_to_first_request),
+    newPaying: N(p.new_paying), newHosts: N(p.new_hosts), newProviders: N(p.new_providers),
+    listings: N(p.listings_submitted), excursions: N(p.excursions_submitted),
+    social: ratio(N(p.signups_google) + N(p.signups_facebook), p.signups),
+  });
+  const C = k(cur), P = k(prev);
+  const delta = (c, p, kind, lowerIsBetter) => {
+    if(!compare || c == null || p == null) return '';
+    let txt, diff;
+    if(kind === 'rate'){ diff = c - p; txt = (diff >= 0 ? '+' : '') + (Math.round(diff*1000)/10).toLocaleString('fr-FR') + ' pt'; }
+    else if(kind === 'abs'){ diff = c - p; txt = (diff >= 0 ? '+' : '') + diff.toLocaleString('fr-FR', {maximumFractionDigits:1}) + ' j'; }
+    else { if(!p) return c ? `<span style="color:#6b7280;">nouveau ${cmpLbl}</span>` : `<span style="color:#6b7280;">= ${cmpLbl.replace(/^vs /,'')}</span>`; diff = (c - p) / p; txt = (diff >= 0 ? '+' : '') + Math.round(diff*100) + ' %'; }
+    if(Math.abs(diff) < 1e-9) return `<span style="color:#6b7280;">= ${cmpLbl.replace(/^vs /,'')}</span>`;
+    const good = lowerIsBetter ? diff < 0 : diff > 0;
+    return `<span style="color:${good ? '#1a7e4f' : '#c00000'};font-weight:600;">${diff > 0 ? '▲' : '▼'} ${txt}</span> <span style="color:#9ca3af;">${cmpLbl}</span>`;
+  };
+  const card = (label, value, sub, d) => `<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:16px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#6b7280;margin-bottom:6px;">${label}</div>
+      <div style="font-size:24px;font-weight:800;color:#111827;margin-bottom:4px;">${value}</div>
+      <div style="font-size:12px;color:#6b7280;line-height:1.5;">${sub || ''}</div>
+      ${d ? `<div style="font-size:12px;margin-top:6px;">${d}</div>` : ''}
+    </div>`;
+  const fmtFrom = from.toLocaleDateString('fr-FR'), fmtTo = new Date(to.getTime() - 86400000).toLocaleDateString('fr-FR');
+  const box = 'background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;';
+
+  // Parcours des inscrits de la période
+  const steps = [
+    ['Inscrits', N(cur.signups), '#7b61ff'],
+    ['Ont envoyé une demande', N(cur.cohort_requested), '#0071c2'],
+    ['Demande acceptée', N(cur.cohort_accepted), '#003580'],
+    ['Ont payé', N(cur.cohort_paid), '#1a7e4f'],
+  ];
+  const s0 = Math.max(1, steps[0][1]);
+  const funnel = steps.map(([l, v, c], i) => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+      <div style="width:170px;font-size:13px;font-weight:600;">${l}</div>
+      <div style="flex:1;background:#f1f5f9;border-radius:6px;height:22px;overflow:hidden;">
+        <div style="width:${v/s0*100}%;min-width:${v?'2px':'0'};height:100%;background:${c};border-radius:6px;"></div></div>
+      <div style="width:120px;text-align:right;font-size:13px;font-weight:800;">${int(v)} <span style="font-size:11.5px;color:#9ca3af;font-weight:600;">${i ? pct(ratio(v, steps[0][1])) : ''}</span></div>
+    </div>`).join('');
+
+  // Modes d'inscription
+  const prov = [['E-mail', N(cur.signups_email), '#0071c2'], ['Google', N(cur.signups_google), '#e6a800'], ['Facebook', N(cur.signups_facebook), '#3b5998'], ['Autre', N(cur.signups_other), '#9ca3af']].filter(x => x[1] || x[0] !== 'Autre');
+  const pTot = Math.max(1, prov.reduce((a, x) => a + x[1], 0));
+  const provBars = prov.map(([l, v, c]) => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+      <div style="width:80px;font-size:13px;font-weight:600;">${l}</div>
+      <div style="flex:1;background:#f1f5f9;border-radius:20px;height:10px;overflow:hidden;"><div style="width:${v/pTot*100}%;height:100%;background:${c};border-radius:20px;"></div></div>
+      <div style="width:80px;text-align:right;font-size:13px;font-weight:700;">${int(v)} <span style="font-size:11.5px;color:#9ca3af;">${N(cur.signups) ? pct(v / N(cur.signups)) : ''}</span></div>
+    </div>`).join('');
+
+  // Courbe inscriptions / nouveaux clients payants
+  const ser = data.series || {}, serGrain = ser.grain || 'month', pts = Array.isArray(ser.points) ? ser.points : [];
+  const MOIS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+  const lbl = (key, i) => { const [y, mo, d] = key.split('-');
+    if(serGrain === 'month') return MOIS[+mo-1] + (mo === '01' ? ' ' + y.slice(2) : '');
+    if(serGrain === 'week') return 'sem. ' + (+d) + ' ' + MOIS[+mo-1];
+    return (i % 5 === 0 || i === pts.length - 1) ? (+d) + ' ' + MOIS[+mo-1] : ''; };
+  const mx = Math.max(1, ...pts.map(p => N(p.signups)), ...pts.map(p => N(p.new_paying)));
+  const grainInfo = ADMIN_KPI_GRAINS.find(g => g[0] === serGrain) || ADMIN_KPI_GRAINS[2];
+  const gap = serGrain === 'day' ? 2 : 6;
+  const chart = `<div style="display:grid;grid-template-columns:repeat(${Math.max(pts.length,1)},minmax(0,1fr));gap:${gap}px;align-items:end;height:150px;">
+      ${pts.map(p => `<div title="${p.start} : ${int(p.signups)} inscrit(s) · ${int(p.new_paying)} nouveau(x) client(s) payant(s)" style="display:flex;gap:2px;justify-content:center;align-items:flex-end;height:100%;">
+        <div style="width:45%;max-width:16px;background:#b9a8ff;border-radius:3px 3px 0 0;height:${Math.round(N(p.signups)/mx*130)}px;"></div>
+        <div style="width:45%;max-width:16px;background:#1a7e4f;border-radius:3px 3px 0 0;height:${Math.round(N(p.new_paying)/mx*130)}px;"></div>
       </div>`).join('')}
     </div>
-  </div>`;
-}
+    <div style="display:grid;grid-template-columns:repeat(${Math.max(pts.length,1)},minmax(0,1fr));gap:${gap}px;margin-top:6px;">
+      ${pts.map((p, i) => `<div style="font-size:10.5px;color:#6b7280;text-align:center;white-space:nowrap;">${lbl(p.start, i)}</div>`).join('')}
+    </div>`;
 
+  const recent = Array.isArray(data.recent) ? data.recent : [];
+  const provLbl = { email: 'E-mail', google: 'Google', facebook: 'Facebook' };
+  const th = 'padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;color:#6b7280;';
+  const tag = (t, bg, c) => `<span style="font-size:10.5px;font-weight:700;color:${c};background:${bg};padding:2px 8px;border-radius:10px;margin-right:4px;">${t}</span>`;
+  const recentTable = `<table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr style="background:#f8fafc;border-bottom:1px solid #e8ecf0;">
+        <th style="${th}text-align:left;">Inscrit le</th><th style="${th}text-align:left;">Nom</th><th style="${th}text-align:left;">Mode</th>
+        <th style="${th}text-align:left;">Profil</th><th style="${th}text-align:right;">Demandes</th><th style="${th}text-align:right;">Payées</th>
+      </tr></thead>
+      <tbody>${recent.length ? recent.map(r => `<tr style="border-bottom:1px solid #f1f5f9;">
+        <td style="padding:9px 12px;white-space:nowrap;">${new Date(r.created_at).toLocaleDateString('fr-FR')}</td>
+        <td style="padding:9px 12px;font-weight:600;">${escHtml(r.name || '—')}</td>
+        <td style="padding:9px 12px;">${escHtml(provLbl[r.provider] || r.provider || '—')}</td>
+        <td style="padding:9px 12px;">${r.is_host ? tag('Hôte', '#e8f0fb', '#003580') : ''}${r.is_provider ? tag('Prestataire', '#fff6e0', '#a06b00') : ''}${!r.is_host && !r.is_provider ? tag('Voyageur', '#f1edff', '#7b61ff') : ''}</td>
+        <td style="padding:9px 12px;text-align:right;">${int(r.requests)}</td>
+        <td style="padding:9px 12px;text-align:right;font-weight:700;color:${N(r.paid) ? '#1a7e4f' : '#9ca3af'};">${int(r.paid)}</td></tr>`).join('')
+      : '<tr><td colspan="6" style="padding:16px;text-align:center;color:#9ca3af;">Aucun inscrit</td></tr>'}</tbody>
+    </table>`;
+
+  content.innerHTML = `
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+    <div>
+      <div style="font-size:20px;font-weight:800;color:#111827;">📈 Acquisition</div>
+      <div style="font-size:13px;color:#6b7280;">Nouveaux comptes, clients et hôtes · ${fmtFrom === fmtTo ? 'le ' + fmtFrom : 'du ' + fmtFrom + ' au ' + fmtTo}${compare && cmpLbl ? ' · comparé ' + cmpLbl.replace(/^vs /,'à : ') : ''}</div>
+    </div>
+    ${adminPeriodBar(period, 'buildAdminAcquisitionLive')}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:24px;">
+    ${card('Nouveaux inscrits', int(C.signups), `${int(tot.users)} comptes au total`, delta(C.signups, P.signups))}
+    ${card('Inscrits ayant fait une demande', pct(C.requested), `${int(cur.cohort_requested)} sur ${int(cur.signups)} inscrits de la période`, delta(C.requested, P.requested, 'rate'))}
+    ${card('Inscrits ayant payé', pct(C.paid), `${int(cur.cohort_paid)} sur ${int(cur.signups)} · inscription → réservation payée`, delta(C.paid, P.paid, 'rate'))}
+    ${card('Délai avant 1re demande', C.days == null ? '—' : C.days.toLocaleString('fr-FR', {maximumFractionDigits:1}) + ' j', 'Médiane, entre l\'inscription et la 1re demande', delta(C.days, P.days, 'abs', true))}
+    ${card('Nouveaux clients payants', int(C.newPaying), `1re réservation payée sur la période · ${int(tot.paying)} au total`, delta(C.newPaying, P.newPaying))}
+    ${card('Inscriptions Google / Facebook', pct(C.social), `${int(N(cur.signups_google) + N(cur.signups_facebook))} sur ${int(cur.signups)} inscrits`, delta(C.social, P.social, 'rate'))}
+    ${card('Nouveaux hôtes', int(C.newHosts), `1re annonce déposée · ${int(tot.hosts)} hôtes au total`, delta(C.newHosts, P.newHosts))}
+    ${card('Nouveaux prestataires', int(C.newProviders), `1re excursion déposée · ${int(tot.providers)} au total`, delta(C.newProviders, P.newProviders))}
+    ${card('Annonces déposées', int(C.listings), `${int(cur.listings_published)} publiée(s) · ${int(cur.listings_rejected)} refusée(s)`, delta(C.listings, P.listings))}
+    ${card('Excursions déposées', int(C.excursions), 'Sur la période', delta(C.excursions, P.excursions))}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:24px;">
+    <div style="${box}">
+      <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:12px;">🧭 Parcours des inscrits de la période</div>
+      ${funnel}
+      <div style="font-size:11.5px;color:#9ca3af;margin-top:6px;">Suivi jusqu'à aujourd'hui : les inscrits récents n'ont pas encore eu le temps de réserver.</div>
+    </div>
+    <div style="${box}">
+      <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:12px;">🔑 Mode d'inscription</div>
+      ${provBars}
+    </div>
+  </div>
+
+  <div style="${box}margin-bottom:24px;">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="font-size:14px;font-weight:800;color:#003580;">Inscriptions et nouveaux clients, ${grainInfo[2]}</div>
+        <div style="display:flex;gap:4px;">${ADMIN_KPI_GRAINS.map(([g, l]) => `<button onclick="appState.adminKpiGrain='${g}';buildAdminAcquisitionLive(document.getElementById('admin-content'))"
+          style="padding:4px 10px;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${g===serGrain?'#003580':'#d1d5db'};background:${g===serGrain?'#e8f0fb':'#fff'};color:${g===serGrain?'#003580':'#374151'};">${l}</button>`).join('')}</div>
+      </div>
+      <div style="font-size:12px;color:#6b7280;"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#b9a8ff;margin-right:4px;"></span>Inscrits <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#1a7e4f;margin:0 4px 0 12px;"></span>Nouveaux clients payants</div>
+    </div>
+    ${chart}
+  </div>
+
+  <div style="${box}margin-bottom:16px;overflow-x:auto;">
+    <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:10px;">🆕 Derniers inscrits</div>
+    ${recentTable}
+  </div>
+
+  <details style="font-size:12.5px;color:#6b7280;line-height:1.6;">
+    <summary style="cursor:pointer;font-weight:600;">Comment sont calculés ces chiffres</summary>
+    <ul style="margin:8px 0 0 18px;padding:0;">
+      <li>Inscrits = comptes créés sur la période, par mode d'inscription (e-mail, Google, Facebook).</li>
+      <li>Parcours = parmi les inscrits de la période, ceux qui ont ensuite envoyé une demande (séjour ou excursion), vu une demande acceptée, payé — jusqu'à aujourd'hui.</li>
+      <li>Nouveaux clients payants = clients dont la toute 1re réservation payée tombe dans la période.</li>
+      <li>Nouveaux hôtes / prestataires = personnes dont la 1re annonce / 1re excursion a été déposée sur la période.</li>
+      <li>Non mesurés sans outil d'analytics : visites, sources de trafic, taux de conversion visite → inscription ou réservation, rebond, pages par session, CPC, CPA.</li>
+    </ul>
+  </details>`;
+}
 function buildAdminReservations(KPIS,upcomingResa,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader){
   const statusColor={confirmée:'#1a7e4f',annulée:'#c00000',terminée:'#6b7280','en attente':'#e6a800'};
   const statusBg={confirmée:'#e8f9f0',annulée:'#fff0f0',terminée:'#f5f5f5','en attente':'#fff8e0'};
