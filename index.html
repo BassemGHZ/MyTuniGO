@@ -14019,7 +14019,7 @@ function switchAdminTab(tab){
   if(!content) return;
 
   if(tab==='overview') buildAdminOverviewLive(content);
-  else if(tab==='business') content.innerHTML = buildAdminBusiness(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
+  else if(tab==='business') buildAdminBusinessLive(content);
   else if(tab==='acquisition') content.innerHTML = buildAdminAcquisition(KPIS,fmt,fmtPct,trend,kpiCard,secHeader);
   else if(tab==='reservations') content.innerHTML = buildAdminReservations(KPIS,upcomingResa,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
   else if(tab==='hosts') content.innerHTML = buildAdminHosts(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
@@ -15126,36 +15126,174 @@ async function buildAdminOverviewLive(content){
   </details>`;
 }
 
-function buildAdminBusiness(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader){
-  return `${secHeader('💰','KPI Business','Revenus & performance globale','linear-gradient(135deg,#003580,#0071c2)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('GMV',fmtEur(KPIS.gmv),'+12.4% MoM',trend(KPIS.gmv,0.1),'#003580',true)}
-    ${kpiCard('Revenue (Commission)',fmtEur(KPIS.revenue),'+8.7% MoM',trend(KPIS.revenue,0.1),'#0071c2',true)}
-    ${kpiCard('Take Rate',fmtPct(KPIS.takeRate),'Commission fixe 7%',trend(KPIS.takeRate,0.02),'#0071c2',true)}
-    ${kpiCard('Net Revenue',fmtEur(KPIS.netRevenue),'Après coûts opé.',trend(KPIS.netRevenue,0.1),'#1a7e4f',true)}
-    ${kpiCard('ARPU',fmtEur(KPIS.arpu),'+€12 vs trimestre',trend(KPIS.arpu,0.08),'#7b61ff',true)}
-    ${kpiCard('LTV',fmtEur(KPIS.ltv),'+7% YoY',trend(KPIS.ltv,0.05),'#1a7e4f',true)}
-    ${kpiCard('CAC',fmtEur(KPIS.cac),'-€4 MoM',trend(KPIS.cac,0.15),'#e6a800',false)}
-    ${kpiCard('LTV/CAC',KPIS.ltvCac+'x','Cible > 3x ✅',trend(KPIS.ltvCac,0.05),'#1a7e4f',true)}
-    ${kpiCard('Taux de marge',fmtPct(KPIS.margin),'+2.1pt vs T-1',trend(KPIS.margin,0.04),'#0071c2',true)}
-    ${kpiCard('Rev. / nuit réservée',fmtEur(KPIS.revenuePerNight),'+€8 vs mois dernier',trend(KPIS.revenuePerNight,0.1),'#ff6b35',true)}
-  </div>
-  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:20px;">
-    <div style="font-size:14px;font-weight:800;color:#111827;margin-bottom:16px;">📊 Décomposition du revenu</div>
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;">
-      ${[
-        {label:'Volume brut',val:fmtEur(KPIS.gmv),pct:'100%',color:'#003580'},
-        {label:'Commission (7%)',val:fmtEur(KPIS.revenue),pct:fmtPct(KPIS.takeRate),color:'#0071c2'},
-        {label:'Net (après coûts)',val:fmtEur(KPIS.netRevenue),pct:fmtPct(KPIS.margin),color:'#1a7e4f'},
-      ].map(item=>`<div style="background:${item.color}12;border:1.5px solid ${item.color}33;border-radius:10px;padding:16px;text-align:center;">
-        <div style="font-size:12px;color:#6b7280;margin-bottom:6px;">${item.label}</div>
-        <div style="font-size:24px;font-weight:900;color:${item.color};">${item.val}</div>
-        <div style="font-size:13px;font-weight:600;color:${item.color};margin-top:4px;">${item.pct}</div>
+/* ── Onglet Business : données réelles (fn_admin_business, administrateurs) ──
+   Même sélecteur de période que la vue d'ensemble (appState.adminKpiPeriod).
+   Non mesurés (coûts, marge nette, CAC, LTV/CAC) : voir la todo du projet. */
+function adminPeriodBar(period, rerender){
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap;">
+      ${ADMIN_KPI_PERIODS.map(([grp, items]) => `<div style="display:flex;align-items:center;gap:4px;padding:3px;border:1px solid #e8ecf0;border-radius:10px;background:#f8fafc;">
+        <span style="font-size:10.5px;font-weight:700;color:#9ca3af;text-transform:uppercase;padding:0 4px;">${grp}</span>
+        ${items.map(([key, label]) => `<button onclick="appState.adminKpiPeriod='${key}';appState.adminKpiGrain=null;${rerender}(document.getElementById('admin-content'))"
+          style="padding:6px 10px;border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ${key===period?'#003580':'transparent'};background:${key===period?'#003580':'transparent'};color:${key===period?'#fff':'#374151'};">${label}</button>`).join('')}
       </div>`).join('')}
-    </div>
-  </div>`;
+    </div>`;
 }
+async function buildAdminBusinessLive(content){
+  const period = appState.adminKpiPeriod || 'month';
+  const [from, to, prevFrom, cmpLbl] = adminKpiRange(period);
+  content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Calcul des indicateurs business…</div>';
+  const args = { p_from: from.toISOString(), p_to: to.toISOString() };
+  if(prevFrom) args.p_prev_from = prevFrom.toISOString();
+  const { data, error } = await _sb.rpc('fn_admin_business', args);
+  if(error){ content.innerHTML = '<div style="padding:24px;color:#cc0000;">Erreur : '+escHtml(error.message)+'</div>'; return; }
+  const cur = data.current || {}, prev = data.previous || {}, all = data.all_time || {};
+  const compare = period !== 'all';
+  const N = v => Number(v) || 0;
+  const eur = v => N(v).toLocaleString('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits: 0 });
+  const eur2 = v => N(v).toLocaleString('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits: 2 });
+  const int = v => N(v).toLocaleString('fr-FR');
+  const pct = v => v == null ? '—' : (Math.round(v*1000)/10).toLocaleString('fr-FR') + ' %';
+  const ratio = (a, b) => N(b) > 0 ? N(a) / N(b) : null;
+  const k = p => ({
+    gmv: N(p.gmv), revenue: N(p.guest_fees) + N(p.commissions), fees: N(p.guest_fees), com: N(p.commissions),
+    take: ratio(N(p.guest_fees) + N(p.commissions), p.gmv), payouts: N(p.payouts), penalties: N(p.penalties),
+    perNight: ratio(p.revenue_stays, p.nights), perGuest: ratio(N(p.guest_fees) + N(p.commissions), p.paying_guests),
+    returning: ratio(p.returning_guests, p.paying_guests), forgone: N(p.founder_forgone), refunds: N(p.refunds),
+  });
+  const C = k(cur), P = k(prev);
+  const delta = (c, p, kind, lowerIsBetter, neutral) => {
+    if(!compare || c == null || p == null) return '';
+    let txt, diff;
+    if(kind === 'rate'){ diff = c - p; txt = (diff >= 0 ? '+' : '') + (Math.round(diff*1000)/10).toLocaleString('fr-FR') + ' pt'; }
+    else { if(!p) return c ? `<span style="color:#6b7280;">nouveau ${cmpLbl}</span>` : `<span style="color:#6b7280;">= ${cmpLbl.replace(/^vs /,'')}</span>`; diff = (c - p) / p; txt = (diff >= 0 ? '+' : '') + Math.round(diff*100) + ' %'; }
+    if(Math.abs(diff) < 1e-9) return `<span style="color:#6b7280;">= ${cmpLbl.replace(/^vs /,'')}</span>`;
+    const good = lowerIsBetter ? diff < 0 : diff > 0;
+    const col = neutral ? '#374151' : (good ? '#1a7e4f' : '#c00000');
+    return `<span style="color:${col};font-weight:600;">${diff > 0 ? '▲' : '▼'} ${txt}</span> <span style="color:#9ca3af;">${cmpLbl}</span>`;
+  };
+  const card = (label, value, sub, d) => `<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:16px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#6b7280;margin-bottom:6px;">${label}</div>
+      <div style="font-size:24px;font-weight:800;color:#111827;margin-bottom:4px;">${value}</div>
+      <div style="font-size:12px;color:#6b7280;line-height:1.5;">${sub || ''}</div>
+      ${d ? `<div style="font-size:12px;margin-top:6px;">${d}</div>` : ''}
+    </div>`;
+  const fmtFrom = from.toLocaleDateString('fr-FR'), fmtTo = new Date(to.getTime() - 86400000).toLocaleDateString('fr-FR');
 
+  // Où va l'argent payé par les voyageurs : GMV = frais voyageurs + commissions + pénalités + reversé
+  const parts = [
+    ['Frais de service voyageurs', C.fees, '#003580'],
+    ['Commissions hôtes', C.com, '#0071c2'],
+    ['Pénalités retenues', C.penalties, '#e6a800'],
+    ['Reversé aux hôtes et prestataires', C.payouts, '#9cc3f0'],
+  ];
+  const tot = Math.max(1, parts.reduce((a, x) => a + x[1], 0));
+  const flow = `<div style="display:flex;height:22px;border-radius:6px;overflow:hidden;background:#f1f5f9;margin:10px 0 12px;">
+      ${parts.filter(x => x[1] > 0).map(([l, v, c]) => `<div title="${l} : ${eur2(v)}" style="width:${v/tot*100}%;background:${c};"></div>`).join('')}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+      ${parts.map(([l, v, c]) => `<div style="display:flex;gap:8px;align-items:flex-start;">
+        <span style="width:10px;height:10px;border-radius:2px;background:${c};margin-top:4px;flex-shrink:0;"></span>
+        <div><div style="font-size:12px;color:#6b7280;">${l}</div><div style="font-size:15px;font-weight:800;color:#111827;">${eur2(v)} <span style="font-size:11.5px;font-weight:600;color:#9ca3af;">${C.gmv ? pct(v / C.gmv) : ''}</span></div></div>
+      </div>`).join('')}
+    </div>`;
+
+  const planLbl = (kind, plan) => kind === 'excursion' ? 'Excursions' : plan === 'fondateur' ? 'Séjours · hôtes fondateurs (0 %)' : 'Séjours · standard (8 %)';
+  const byPlan = Array.isArray(data.by_plan) ? data.by_plan : [];
+  const th = 'padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;color:#6b7280;';
+  const planTable = `<table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr style="background:#f8fafc;border-bottom:1px solid #e8ecf0;">
+        <th style="${th}text-align:left;">Offre</th><th style="${th}text-align:right;">Ventes</th><th style="${th}text-align:right;">GMV</th>
+        <th style="${th}text-align:right;">Frais voyageurs</th><th style="${th}text-align:right;">Commissions</th><th style="${th}text-align:right;">Revenu</th><th style="${th}text-align:right;">Reversé</th>
+      </tr></thead>
+      <tbody>${byPlan.length ? byPlan.map(r => `<tr style="border-bottom:1px solid #f1f5f9;">
+        <td style="padding:9px 12px;font-weight:600;">${planLbl(r.kind, r.plan)}</td>
+        <td style="padding:9px 12px;text-align:right;">${int(r.sales)}</td>
+        <td style="padding:9px 12px;text-align:right;">${eur(r.gmv)}</td>
+        <td style="padding:9px 12px;text-align:right;">${eur2(r.guest_fees)}</td>
+        <td style="padding:9px 12px;text-align:right;">${eur2(r.commissions)}</td>
+        <td style="padding:9px 12px;text-align:right;font-weight:700;color:#003580;">${eur2(N(r.guest_fees) + N(r.commissions))}</td>
+        <td style="padding:9px 12px;text-align:right;">${eur2(r.payouts)}</td></tr>`).join('')
+      : '<tr><td colspan="7" style="padding:16px;text-align:center;color:#9ca3af;">Aucune vente sur la période</td></tr>'}</tbody>
+    </table>`;
+
+  const top = (title, rows, render) => `<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;">
+      <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:10px;">${title}</div>
+      ${rows.length ? (() => { const mx = Math.max(1, ...rows.map(r => N(r.gmv))); return rows.map(r => `<div style="padding:7px 0;border-bottom:1px solid #f1f5f9;">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;">
+          <div style="font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${render(r)}</div>
+          <div style="font-size:13px;font-weight:800;white-space:nowrap;">${eur(r.gmv)}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:4px;">
+          <div style="flex:1;height:5px;background:#f1f5f9;border-radius:3px;"><div style="height:100%;width:${N(r.gmv)/mx*100}%;background:#0071c2;border-radius:3px;"></div></div>
+          <div style="font-size:11px;color:#9ca3af;white-space:nowrap;">${int(r.sales)} vente${N(r.sales) > 1 ? 's' : ''} · revenu ${eur(r.revenue)}</div>
+        </div></div>`).join(''); })()
+      : '<div style="font-size:13px;color:#9ca3af;padding:8px 0;">Aucune vente sur la période</div>'}
+    </div>`;
+
+  content.innerHTML = `
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+    <div>
+      <div style="font-size:20px;font-weight:800;color:#111827;">💰 Business</div>
+      <div style="font-size:13px;color:#6b7280;">Revenus de la plateforme · ${fmtFrom === fmtTo ? 'le ' + fmtFrom : 'du ' + fmtFrom + ' au ' + fmtTo}${compare && cmpLbl ? ' · comparé ' + cmpLbl.replace(/^vs /,'à : ') : ''}</div>
+    </div>
+    ${adminPeriodBar(period, 'buildAdminBusinessLive')}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:24px;">
+    ${card('Volume d\'affaires (GMV)', eur(C.gmv), `Séjours ${eur(cur.gmv_stays)} · excursions ${eur(cur.gmv_excursions)} · ${int(cur.sales)} vente(s)`, delta(C.gmv, P.gmv))}
+    ${card('Revenu MyTunigo', eur2(C.revenue), `Séjours ${eur2(cur.revenue_stays)} · excursions ${eur2(cur.revenue_excursions)}`, delta(C.revenue, P.revenue))}
+    ${card('Taux de revenu (take rate)', pct(C.take), 'Revenu MyTunigo ÷ GMV', delta(C.take, P.take, 'rate'))}
+    ${card('Frais de service voyageurs', eur2(C.fees), 'Ajoutés au prix payé par le voyageur', delta(C.fees, P.fees))}
+    ${card('Commissions hôtes', eur2(C.com), 'Retenues sur le montant hôte', delta(C.com, P.com))}
+    ${card('Reversé aux hôtes', eur2(C.payouts), 'Hôtes et prestataires, pénalités déduites', delta(C.payouts, P.payouts, null, false, true))}
+    ${card('Revenu par nuit vendue', C.perNight == null ? '—' : eur2(C.perNight), `${int(cur.nights)} nuit(s) vendue(s)`, delta(C.perNight, P.perNight))}
+    ${card('Revenu par client payant', C.perGuest == null ? '—' : eur2(C.perGuest), `${int(cur.paying_guests)} client(s) payant(s) sur la période`, delta(C.perGuest, P.perGuest))}
+    ${card('Clients déjà venus', pct(C.returning), `${int(cur.returning_guests)} sur ${int(cur.paying_guests)} avaient déjà payé avant la période`, delta(C.returning, P.returning, 'rate'))}
+    ${card('Commission offerte aux fondateurs', eur2(C.forgone), `8 % non prélevés sur ${eur(cur.founder_gmv)} de GMV fondateurs`, delta(C.forgone, P.forgone, null, false, true))}
+    ${card('Remboursements', eur2(C.refunds), `${int(cur.refunds_count)} annulation(s) remboursée(s) sur la période`, delta(C.refunds, P.refunds, null, true))}
+    ${card('Pénalités hôtes retenues', eur2(C.penalties), 'Déduites des versements (annulations hôte)', delta(C.penalties, P.penalties, null, false, true))}
+  </div>
+
+  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;margin-bottom:24px;">
+    <div style="font-size:14px;font-weight:800;color:#003580;">📊 Où va l'argent payé par les voyageurs (${eur(C.gmv)})</div>
+    ${flow}
+  </div>
+
+  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;margin-bottom:24px;overflow-x:auto;">
+    <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:10px;">🧾 Revenu par offre</div>
+    ${planTable}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:24px;">
+    ${top('📍 Top lieux', data.top_places || [], r => escHtml(r.place || '—'))}
+    ${top('👤 Top hôtes et prestataires', data.top_hosts || [], r => escHtml(r.name || '—') + (r.founder ? ' <span style="font-size:10.5px;font-weight:700;color:#7b61ff;background:#f1edff;padding:1px 7px;border-radius:10px;">fondateur</span>' : ''))}
+    ${top('🏆 Top annonces et excursions', data.top_items || [], r => (r.kind === 'excursion' ? '🧭 ' : '🏠 ') + escHtml(r.name || '—') + `<span style="font-weight:400;color:#9ca3af;"> · ${escHtml(r.place || '')}</span>`)}
+  </div>
+
+  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;margin-bottom:16px;">
+    <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:10px;">📈 Depuis le lancement</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+      ${[['GMV cumulé', eur(all.gmv)], ['Revenu cumulé', eur2(all.revenue)], ['Clients payants', int(all.paying_guests)],
+         ['Revenu cumulé par client', ratio(all.revenue, all.paying_guests) == null ? '—' : eur2(ratio(all.revenue, all.paying_guests))],
+         ['Clients revenus au moins une fois', `${int(all.repeat_guests)} <span style="font-size:12px;color:#9ca3af;font-weight:600;">${pct(ratio(all.repeat_guests, all.paying_guests))}</span>`]]
+        .map(([l, v]) => `<div><div style="font-size:12px;color:#6b7280;">${l}</div><div style="font-size:18px;font-weight:800;color:#111827;">${v}</div></div>`).join('')}
+    </div>
+  </div>
+
+  <details style="font-size:12.5px;color:#6b7280;line-height:1.6;">
+    <summary style="cursor:pointer;font-weight:600;">Comment sont calculés ces chiffres</summary>
+    <ul style="margin:8px 0 0 18px;padding:0;">
+      <li>Une vente = un séjour ou une excursion payé et non annulé, compté à la date du paiement. Montants figés au paiement.</li>
+      <li>GMV = frais de service voyageurs + commissions hôtes + pénalités retenues + montant reversé aux hôtes.</li>
+      <li>Commission offerte aux fondateurs = 8 % du montant hôte des séjours d'hôtes fondateurs (commission standard non prélevée).</li>
+      <li>Remboursements = montants remboursés des réservations annulées, comptés à la date d'annulation.</li>
+      <li>Clients déjà venus = clients payants de la période qui avaient déjà une vente avant son début.</li>
+      <li>Lieu = gouvernorat de l'annonce ou de l'excursion, à défaut sa ville.</li>
+      <li>Non mesurés pour l'instant (pas de données de coûts ni d'acquisition) : revenu net, marge, CAC, LTV/CAC.</li>
+      <li>Le paiement étant encore en mode test, ces montants ne correspondent pas encore à de l'argent encaissé.</li>
+    </ul>
+  </details>`;
+}
 function buildAdminAcquisition(KPIS,fmt,fmtPct,trend,kpiCard,secHeader){
   return `${secHeader('📈','KPI Acquisition','Trafic & croissance utilisateurs','linear-gradient(135deg,#4c1d95,#7b61ff)')}
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
