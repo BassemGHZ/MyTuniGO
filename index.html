@@ -11471,6 +11471,20 @@ async function loadBookingRequests(container){
     resaRows = data||[];
   }
 
+  // Demandes d'annulation envoyées par l'hôte (force majeure), la plus récente par réservation
+  const hostCancelByResa = {};
+  if(resaRows.length){
+    const { data: hcr, error: hcrErr } = await _sb.from('host_cancellation_requests')
+      .select('reservation_id,status,admin_note,created_at')
+      .in('reservation_id', resaRows.map(r=>r.id)).order('created_at',{ascending:false});
+    if(hcrErr) console.warn('host_cancellation_requests :', hcrErr.message);
+    (hcr||[]).forEach(x=>{ if(!hostCancelByResa[x.reservation_id]) hostCancelByResa[x.reservation_id] = x; });
+  }
+  appState._hostCancelByResa = hostCancelByResa;
+  // Pénalités d'annulation encore dues (retenues sur la prochaine location)
+  const { data: penRows } = await _sb.from('host_penalties').select('remaining').eq('host_id', uid).eq('status','due');
+  const penaltyDue = (penRows||[]).reduce((t,p)=>t+Number(p.remaining||0),0);
+
   const guestIds = [...new Set(resaRows.map(r=>r.guest_id).filter(Boolean))];
   const { data: profs } = guestIds.length
     ? await _sb.from('profiles').select('id,first_name,last_name').in('id', guestIds)
@@ -11549,6 +11563,7 @@ async function loadBookingRequests(container){
   container.innerHTML=`
   <div class="breadcrumb"><span onclick="navigate('home')">Accueil</span><span class="bc-sep">›</span><span>Demandes de réservation</span></div>
   <div style="max-width:900px;margin:0 auto;padding:28px 20px 60px;">
+    ${penaltyDue>0?`<div style="background:#fff8e6;border:1px solid #f5d38a;border-radius:var(--r-lg);padding:12px 16px;margin-bottom:18px;font-size:13.5px;color:#7a5a00;line-height:1.55;">⚠️ <strong>Pénalité d'annulation : ${(Math.round(penaltyDue*100)/100).toLocaleString('fr-FR',{maximumFractionDigits:2})} €</strong> seront retenus sur le versement de votre prochaine location confirmée.</div>`:''}
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:28px;">
       <div>
         <h1 style="font-size:24px;font-weight:800;margin-bottom:4px;">📨 ${annonceFilterId ? 'Réservations — '+annonceFilterName : 'Demandes de réservation'}</h1>
@@ -11607,7 +11622,7 @@ async function loadBookingRequests(container){
               <button onclick="decideBookingRequest('${req.id}','acceptée')" ${conflictOf(req)?'disabled':''} style="background:${conflictOf(req)?'var(--gray-300)':'var(--green)'};color:#fff;padding:10px 16px;border-radius:var(--r-md);font-size:14px;font-weight:700;border:none;cursor:${conflictOf(req)?'not-allowed':'pointer'};">✅ Accepter</button>
               <button onclick="decideBookingRequest('${req.id}','refusée')" style="background:#fff0f0;color:var(--red);padding:10px 16px;border-radius:var(--r-md);font-size:14px;font-weight:600;border:1px solid #ffcccc;cursor:pointer;">✕ Refuser</button>
               <button onclick="openConversationWithGuest('${req.annonceId}','${req.guestId}')" style="background:#fff;color:var(--blue-l);padding:8px 16px;border-radius:var(--r-md);font-size:13px;font-weight:600;border:1.5px solid var(--blue-l);cursor:pointer;">💬 Contacter</button>
-            </div>`:guestReviewable(req)?`<div style="display:flex;flex-direction:column;gap:8px;min-width:130px;">
+            </div>`:hostCancelBlock(req)?hostCancelBlock(req):guestReviewable(req)?`<div style="display:flex;flex-direction:column;gap:8px;min-width:130px;">
               ${appState._guestReviews?.byResa?.[req.id]
                 ? `<div style="background:#e8f9f0;color:var(--green);padding:10px 14px;border-radius:var(--r-md);font-size:13px;font-weight:700;text-align:center;">✓ Voyageur évalué<br><span style="color:#f5a623;font-size:15px;letter-spacing:1px;">${'★'.repeat(appState._guestReviews.byResa[req.id].rating)}</span></div>`
                 : reviewWindow(req.checkOut).open
@@ -11620,6 +11635,99 @@ async function loadBookingRequests(container){
       </div>`;
     }).join('')}
   </div>`;
+}
+
+/* ── Annulation par l'hôte (force majeure), validée par l'admin ──────
+   L'hôte ne peut pas annuler lui-même : il envoie une demande motivée
+   (Edge Function host-cancellation). Si l'admin l'accepte, le voyageur est
+   remboursé à 100 % et les nuits sont bloquées dans le calendrier. */
+const HOST_CANCEL_REASONS = [
+  ['sinistre', '🔥 Sinistre (incendie, dégât des eaux…)'],
+  ['panne',    '⚡ Panne grave (eau, électricité, chauffage…)'],
+  ['travaux',  '🚧 Travaux urgents rendant le logement inhabitable'],
+  ['autre',    '❓ Autre cas de force majeure'],
+];
+function hostCancelBlock(req){
+  if(!['acceptée','confirmée'].includes(req.status)) return '';
+  if(!req.checkOut || req.checkOut <= localISODate(new Date())) return '';
+  const hc = appState._hostCancelByResa?.[req.id];
+  const box = (inner) => `<div style="display:flex;flex-direction:column;gap:8px;min-width:150px;max-width:220px;">${inner}</div>`;
+  if(hc && hc.status==='en attente'){
+    return box(`<div style="background:#fff8e0;border:1px solid #ffe080;color:#7a5a00;padding:10px 12px;border-radius:var(--r-md);font-size:12.5px;font-weight:600;line-height:1.5;">⏳ Demande d'annulation envoyée le ${fmtDMY(hc.created_at)}<br><span style="font-weight:400;">En cours d'examen par MyTunigo. La réservation reste valable en attendant.</span></div>`);
+  }
+  const refused = hc && hc.status==='refusée'
+    ? `<div style="font-size:12px;color:var(--gray-500);line-height:1.5;">Demande précédente refusée${hc.admin_note?' : '+escHtml(hc.admin_note):''}</div>` : '';
+  return box(`<button onclick="openHostCancelModal('${req.id}')" style="background:#fff;color:var(--red);padding:9px 14px;border-radius:var(--r-md);font-size:13px;font-weight:600;border:1px solid #ffcccc;cursor:pointer;">🚫 Demander l'annulation</button>${refused}`);
+}
+function openHostCancelModal(reqId){
+  const req = appState._bookingReqById?.[reqId];
+  if(!req) return;
+  const root = document.getElementById('modal-root');
+  root.innerHTML = '';
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.onclick = e => { if(e.target===overlay) root.innerHTML=''; };
+  overlay.innerHTML = `
+    <div class="modal" style="max-width:480px;">
+      <div class="modal-header" style="background:#b42318;">
+        <button class="modal-close" onclick="document.getElementById('modal-root').innerHTML=''">✕</button>
+        <h2>🚫 Demander l'annulation</h2>
+        <p>${escHtml(req.propertyName)} · ${escHtml(req.guestName)} · ${req.checkIn?fmtDMY(req.checkIn):''} → ${req.checkOut?fmtDMY(req.checkOut):''}</p>
+      </div>
+      <div class="modal-body">
+        <div style="background:#fff5f5;border:1px solid #ffd0d0;border-radius:var(--r-md);padding:10px 12px;font-size:12.5px;color:#7a1f1f;line-height:1.55;margin-bottom:14px;">
+          Réservé aux cas de <strong>force majeure</strong> qui rendent le logement inhabitable. La demande est examinée par l'équipe MyTunigo ; <strong>la réservation reste valable tant qu'elle n'est pas acceptée</strong>.
+        </div>
+        <label style="font-size:12px;font-weight:700;text-transform:uppercase;color:var(--gray-600);letter-spacing:.3px;display:block;margin-bottom:8px;">Motif</label>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;">
+          ${HOST_CANCEL_REASONS.map(([v,l])=>`<label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;"><input type="radio" name="host-cancel-reason" value="${v}"> ${l}</label>`).join('')}
+        </div>
+        <label for="host-cancel-details" style="font-size:12px;font-weight:700;text-transform:uppercase;color:var(--gray-600);letter-spacing:.3px;display:block;margin-bottom:8px;">Expliquez la situation</label>
+        <textarea id="host-cancel-details" rows="4" maxlength="1000" placeholder="Ce qui s'est passé, depuis quand, quand le logement pourra de nouveau accueillir des voyageurs…"
+          style="width:100%;padding:12px 14px;border:1.5px solid var(--gray-300);border-radius:var(--r-md);font-size:14px;font-family:inherit;resize:vertical;margin-bottom:6px;"></textarea>
+        <div style="font-size:12px;color:var(--gray-500);margin-bottom:12px;">20 caractères minimum.</div>
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--gray-700);line-height:1.5;margin-bottom:16px;cursor:pointer;">
+          <input type="checkbox" id="host-cancel-ack" style="margin-top:3px;">
+          <span>Si la demande est acceptée, je comprends que le voyageur sera <strong>remboursé intégralement</strong> et que ces nuits seront <strong>bloquées</strong> dans mon calendrier.</span>
+        </label>
+        <button id="host-cancel-send" onclick="submitHostCancel('${req.id}')" style="width:100%;background:#b42318;color:#fff;padding:12px;border-radius:var(--r-md);font-size:15px;font-weight:700;border:none;cursor:pointer;">Envoyer la demande</button>
+      </div>
+    </div>`;
+  root.appendChild(overlay);
+}
+async function submitHostCancel(reqId){
+  const reason = document.querySelector('input[name="host-cancel-reason"]:checked')?.value;
+  const details = (document.getElementById('host-cancel-details')?.value||'').trim();
+  if(!reason){ showToast('⚠️ Choisissez un motif','var(--red)'); return; }
+  if(details.length < 20){ showToast('⚠️ Expliquez la situation (20 caractères minimum)','var(--red)'); return; }
+  if(!document.getElementById('host-cancel-ack')?.checked){ showToast('⚠️ Cochez la case de confirmation','var(--red)'); return; }
+  if(!(await ensureLiveSession('Votre session a expiré — reconnectez-vous.'))) return;
+  const btn = document.getElementById('host-cancel-send');
+  if(btn){ btn.disabled = true; btn.textContent = 'Envoi…'; }
+  try{
+    const { data: { session } } = await _sb.auth.getSession();
+    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/host-cancellation', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
+      body: JSON.stringify({ action:'request', reservation_id: reqId, reason, details })
+    });
+    const out = await resp.json().catch(()=>({}));
+    if(!resp.ok){
+      const msg = out.error==='already_pending' ? 'Une demande est déjà en cours pour cette réservation.'
+        : out.error==='not_cancellable' ? "Cette réservation n'est plus active."
+        : out.error==='stay_over' ? 'Le séjour est terminé.'
+        : (out.error||('HTTP '+resp.status));
+      showToast('Erreur : '+msg,'var(--red)');
+      if(btn){ btn.disabled = false; btn.textContent = 'Envoyer la demande'; }
+      return;
+    }
+    document.getElementById('modal-root').innerHTML = '';
+    showToast("✅ Demande envoyée à l'équipe MyTunigo. La réservation reste valable en attendant.",'var(--green)');
+    navigate('booking-requests');
+  }catch(e){
+    showToast('Erreur : '+e.message,'var(--red)');
+    if(btn){ btn.disabled = false; btn.textContent = 'Envoyer la demande'; }
+  }
 }
 
 /* ── Code de réservation (6 caractères) ──────────────────────────────
@@ -13809,6 +13917,7 @@ function buildAdminDashboard(){
         ['annonces','📋 Annonces'],
         ['excursions','✈️ Excursions'],
         ['comptes','🗑️ Comptes'],
+        ['annulations','🚫 Annulations hôte'],
         ['corrections','✏️ Corrections'],
       ];
       tabs.forEach(([id,label],i)=>{
@@ -13908,7 +14017,97 @@ function switchAdminTab(tab){
   else if(tab==='annonces') buildAdminAnnonces(content);
   else if(tab==='excursions') buildAdminExcursions(content);
   else if(tab==='comptes') buildAdminAccountDeletions(content);
+  else if(tab==='annulations') buildAdminHostCancellations(content);
   else if(tab==='corrections') buildAdminProfileChanges(content);
+}
+
+/* ---- Admin : demandes d'annulation par l'hôte (force majeure) ---- */
+const HOST_CANCEL_LABELS = { sinistre:'🔥 Sinistre', panne:'⚡ Panne grave', travaux:'🚧 Travaux urgents', autre:'❓ Autre' };
+const hcEur = x => (Math.round(Number(x||0)*100)/100).toLocaleString('fr-FR',{maximumFractionDigits:2})+' €';
+async function buildAdminHostCancellations(content){
+  content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Chargement des demandes…</div>';
+  const { data, error } = await _sb.rpc('fn_admin_host_cancellations');
+  if(error){ content.innerHTML = '<div style="padding:24px;color:#cc0000;">Erreur : '+escHtml(error.message)+'</div>'; return; }
+  const rows = Array.isArray(data) ? data : [];
+  const pending = rows.filter(r=>r.status==='en attente');
+  const done = rows.filter(r=>r.status!=='en attente');
+  const name = (f,l) => escHtml([f,l].filter(Boolean).join(' ') || '—');
+  const card = r => {
+    const active = ['acceptée','confirmée'].includes(r.reservation_status);
+    return `<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:16px 18px;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:15px;font-weight:800;color:#111827;">${escHtml(r.annonce_name||'Logement')} <span style="font-weight:500;color:#6b7280;">· ${escHtml(r.annonce_city||'')}</span></div>
+          <div style="font-size:13px;color:#6b7280;">Réf. ${escHtml(r.reference||'—')} · ${fmtDMY(r.check_in)} → ${fmtDMY(r.check_out)} · demandé le ${fmtDMY(r.created_at)}</div>
+        </div>
+        <div style="font-size:12.5px;color:#374151;text-align:right;line-height:1.6;">
+          <strong>Hôte :</strong> ${name(r.host_first_name,r.host_last_name)} · ${escHtml(r.host_email||'')}<br>
+          <strong>Voyageur :</strong> ${name(r.guest_first_name,r.guest_last_name)} · ${escHtml(r.guest_email||'')}<br>
+          <strong>Montant :</strong> ${r.paid_at ? escHtml(String(r.total))+' € payés' : 'non payé'} · statut « ${escHtml(r.reservation_status)} »
+        </div>
+      </div>
+      <div style="font-size:13px;margin:12px 0 6px;color:#374151;"><strong>Motif :</strong> ${HOST_CANCEL_LABELS[r.reason]||escHtml(r.reason)}</div>
+      <div style="font-size:13px;color:#374151;background:#f8f9fa;border-left:3px solid #b42318;border-radius:0 8px 8px 0;padding:10px 12px;white-space:pre-wrap;margin-bottom:12px;">${escHtml(r.details||'')}</div>
+      ${active
+        ? `<div style="background:#f0f7ff;border:1px solid #b3d4f0;border-radius:8px;padding:9px 12px;font-size:12.5px;color:#1d4f80;margin-bottom:12px;">En acceptant : réservation annulée, voyageur remboursé à 100 % (${r.paid_at ? escHtml(String(r.total))+' €' : 'rien à rembourser'}), nuits bloquées dans le calendrier de l'hôte, e-mails au voyageur et à l'hôte.</div>`
+        : `<div style="background:#fff8e0;border:1px solid #ffe080;border-radius:8px;padding:9px 12px;font-size:12.5px;color:#7a5a00;margin-bottom:12px;">La réservation n'est plus active (« ${escHtml(r.reservation_status)} ») : vous pouvez seulement refuser la demande.</div>`}
+      ${active ? `<label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;color:#374151;line-height:1.5;margin-bottom:12px;cursor:pointer;">
+        <input type="checkbox" id="hc-penalty-${r.id}" style="margin-top:3px;">
+        <span><strong>Appliquer la pénalité d'annulation</strong> : 10 % du montant hôte (${hcEur(r.host_amount)}), soit <strong>${hcEur((Number(r.host_amount)||0)*0.10)}</strong> retenus sur le versement de sa prochaine location. À décocher pour un vrai cas de force majeure.</span>
+      </label>` : ''}
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button ${active?'':'disabled'} onclick="adminDecideHostCancel('${r.id}', true)" style="background:${active?'#b42318':'#e5e7eb'};color:${active?'#fff':'#9ca3af'};padding:9px 16px;border-radius:8px;border:none;font-size:13px;font-weight:700;cursor:${active?'pointer':'not-allowed'};">✅ Accepter et rembourser</button>
+        <button onclick="adminDecideHostCancel('${r.id}', false)" style="background:#fff;color:#374151;padding:9px 16px;border-radius:8px;border:1px solid #d1d5db;font-size:13px;font-weight:600;cursor:pointer;">Refuser</button>
+      </div>
+    </div>`;
+  };
+  const stLabel = { 'acceptée':['✅ Acceptée','#0d9e6e','#e8f9f0'], 'refusée':['⛔ Refusée','#cc0000','#fff0f0'] };
+  content.innerHTML = `
+    <div style="font-size:18px;font-weight:800;margin-bottom:4px;">🚫 Annulations demandées par les hôtes</div>
+    <div style="font-size:13px;color:#6b7280;margin-bottom:16px;line-height:1.6;">Cas de force majeure (sinistre, panne grave…). Vérifiez le motif, au besoin auprès de l'hôte, avant de décider.</div>
+    ${pending.length ? pending.map(card).join('') : '<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:24px;text-align:center;color:#6b7280;">Aucune demande en attente.</div>'}
+    ${done.length ? `<div style="font-size:14px;font-weight:800;margin:20px 0 8px;">Historique (6 derniers mois)</div>
+      <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;overflow:hidden;">
+      ${done.map(r=>{ const l = stLabel[r.status]||[escHtml(r.status),'#6b7280','#f5f5f5'];
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #f1f3f5;font-size:13px;">
+          <div><strong>${escHtml(r.annonce_name||'Logement')}</strong> <span style="color:#6b7280;">· ${fmtDMY(r.check_in)} → ${fmtDMY(r.check_out)} · ${HOST_CANCEL_LABELS[r.reason]||''}${r.penalty_amount?' · pénalité '+hcEur(r.penalty_amount):''}${r.admin_note?' · '+escHtml(r.admin_note):''}</span></div>
+          <span style="background:${l[2]};color:${l[1]};padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;white-space:nowrap;">${l[0]}</span></div>`; }).join('')}
+      </div>` : ''}`;
+}
+async function adminDecideHostCancel(id, accept){
+  let note = '';
+  const applyPenalty = !!document.getElementById('hc-penalty-'+id)?.checked;
+  if(accept){
+    if(!confirm("Accepter l'annulation ?\n\nLa réservation sera annulée, le voyageur remboursé à 100 % et prévenu par e-mail, et les nuits bloquées dans le calendrier de l'hôte."
+      + (applyPenalty ? "\n\nPénalité de 10 % appliquée à l'hôte, retenue sur sa prochaine location." : "\n\nSans pénalité pour l'hôte."))) return;
+    note = prompt("Message pour l'hôte (facultatif) :", '') ?? '';
+  } else {
+    const n = prompt("Motif du refus (envoyé à l'hôte par e-mail) :", '');
+    if(n===null) return;
+    note = n;
+  }
+  showToast('⏳ Traitement…','var(--blue)');
+  try{
+    const { data: { session } } = await _sb.auth.getSession();
+    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/host-cancellation', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
+      body: JSON.stringify({ action:'decide', request_id: id, accept, note, apply_penalty: applyPenalty })
+    });
+    const out = await resp.json().catch(()=>({}));
+    if(!resp.ok){
+      const msg = out.error==='already_decided' ? 'Cette demande a déjà été traitée.'
+        : out.error==='reservation_not_active' ? "La réservation n'est plus active."
+        : (out.error||('HTTP '+resp.status));
+      showToast('Erreur : '+msg,'var(--red)');
+    } else if(accept){
+      showToast('✅ Réservation annulée'+(out.refund>0?' — '+out.refund+' € à rembourser au voyageur':'')+(out.penalty>0?' — pénalité hôte '+hcEur(out.penalty):'')+(out.mail_errors?' (⚠️ e-mail non envoyé)':''),'var(--green)');
+    } else {
+      showToast("Demande refusée : l'hôte est prévenu par e-mail.",'var(--gray-700)');
+    }
+  }catch(e){ showToast('Erreur : '+e.message,'var(--red)'); }
+  const c = document.getElementById('admin-content');
+  if(c) buildAdminHostCancellations(c);
 }
 
 /* ---- Admin : demandes de suppression de compte ---- */
