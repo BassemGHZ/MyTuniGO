@@ -15806,8 +15806,14 @@ async function loadPublishedAnnonces(){
       if(hotels.some(h=>h.annonceId===a.id)) return; // évite les doublons si déjà fusionné
       const rs = ratingStats[a.id];
       const avgRating = rs ? Math.round((rs.sum/rs.count)*10)/10 : 0;
+      // Identifiant interne unique : un rechargement (annonce validée, modifiée…)
+      // change l'ordre de la liste, et 100000 + i pouvait alors reprendre
+      // l'identifiant d'un autre logement déjà en mémoire (clic sur une fiche
+      // qui ouvrait celle d'un autre logement).
+      let hid = 100000 + i;
+      while(hotels.some(h=>h.id===hid)) hid++;
       hotels.push({
-        id: 100000 + i,
+        id: hid,
         annonceId: a.id,
         annonceRef: a.ref,
         userId: a.user_id || null,
