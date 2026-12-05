@@ -14022,11 +14022,11 @@ function switchAdminTab(tab){
   else if(tab==='business') buildAdminBusinessLive(content);
   else if(tab==='acquisition') buildAdminAcquisitionLive(content);
   else if(tab==='reservations') buildAdminReservationsLive(content);
-  else if(tab==='hosts') content.innerHTML = buildAdminHosts(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
-  else if(tab==='quality') content.innerHTML = buildAdminQuality(KPIS,fmt,fmtPct,trend,kpiCard,secHeader);
-  else if(tab==='payments') content.innerHTML = buildAdminPayments(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
-  else if(tab==='risk') content.innerHTML = buildAdminRisk(KPIS,fmt,fmtPct,trend,kpiCard,secHeader);
-  else if(tab==='tech') content.innerHTML = buildAdminTech(KPIS,fmt,fmtPct,trend,kpiCard,secHeader);
+  else if(tab==='hosts') buildAdminHostsLive(content);
+  else if(tab==='quality') buildAdminQualityLive(content);
+  else if(tab==='payments') buildAdminPaymentsLive(content);
+  else if(tab==='risk') buildAdminRiskLive(content);
+  else if(tab==='tech') buildAdminTechLive(content);
   else if(tab==='annonces') buildAdminAnnonces(content);
   else if(tab==='excursions') buildAdminExcursions(content);
   else if(tab==='comptes') buildAdminAccountDeletions(content);
@@ -15305,7 +15305,10 @@ async function buildAdminAcquisitionLive(content){
   content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Calcul des indicateurs d\'acquisition…</div>';
   const args = { p_from: from.toISOString(), p_to: to.toISOString(), p_grain: grain };
   if(prevFrom) args.p_prev_from = prevFrom.toISOString();
-  const { data, error } = await _sb.rpc('fn_admin_acquisition', args);
+  const fArgs = { p_from: args.p_from, p_to: args.p_to }; if(args.p_prev_from) fArgs.p_prev_from = args.p_prev_from;
+  const [acqRes, funRes] = await Promise.all([_sb.rpc('fn_admin_acquisition', args), _sb.rpc('fn_admin_funnel', fArgs)]);
+  const { data, error } = acqRes;
+  const fun = funRes.error ? null : funRes.data;
   if(error){ content.innerHTML = '<div style="padding:24px;color:#cc0000;">Erreur : '+escHtml(error.message)+'</div>'; return; }
   const cur = data.current || {}, prev = data.previous || {}, tot = data.totals || {};
   const compare = period !== 'all';
@@ -15425,6 +15428,30 @@ async function buildAdminAcquisitionLive(content){
     ${card('Excursions déposées', int(C.excursions), 'Sur la période', delta(C.excursions, P.excursions))}
   </div>
 
+  ${fun ? (() => { const F = fun.current || {}, FP = fun.previous || {};
+    const st = [['Affichages dans les résultats', N(F.impressions), '#b9a8ff'], ['Fiches ouvertes', N(F.views), '#7b61ff'], ['Demandes de séjour', N(F.requests), '#0071c2'], ['Séjours vendus', N(F.sold), '#1a7e4f']];
+    const m0 = Math.max(1, ...st.map(x => x[1]));
+    const rate = (a, b) => ratio(a, b);
+    const top = Array.isArray(F.top) ? F.top : [];
+    return `<div style="${box}margin-bottom:24px;">
+      <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:4px;">🔎 Entonnoir des annonces</div>
+      <div style="font-size:11.5px;color:#9ca3af;margin-bottom:12px;">Affichages mesurés depuis le ${F.impressions_since ? new Date(F.impressions_since).toLocaleDateString('fr-FR') : '—'}.</div>
+      ${st.map(([l, v, c], i) => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+        <div style="width:210px;font-size:13px;font-weight:600;">${l}</div>
+        <div style="flex:1;background:#f1f5f9;border-radius:6px;height:20px;overflow:hidden;"><div style="width:${v/m0*100}%;min-width:${v?'2px':'0'};height:100%;background:${c};border-radius:6px;"></div></div>
+        <div style="width:150px;text-align:right;font-size:13px;font-weight:800;">${int(v)} <span style="font-size:11.5px;color:#9ca3af;font-weight:600;">${i ? pct(rate(v, st[i-1][1])) + ' de l\'étape préc.' : ''}</span></div></div>`).join('')}
+      <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;margin:6px 0 4px;">
+        <div>Taux de clic : <b>${pct(rate(F.views, F.impressions))}</b> ${delta(rate(F.views, F.impressions), rate(FP.views, FP.impressions), 'rate')}</div>
+        <div>Fiche → demande : <b>${pct(rate(F.requests, F.views))}</b> ${delta(rate(F.requests, F.views), rate(FP.requests, FP.views), 'rate')}</div>
+        <div>Visiteurs connectés distincts : <b>${int(F.viewers)}</b></div>
+      </div>
+      ${top.length ? `<div style="margin-top:12px;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <thead><tr style="background:#f8fafc;border-bottom:1px solid #e8ecf0;">${['Annonce les plus consultées', 'Affichages', 'Fiches ouvertes', 'Taux de clic', 'Demandes'].map((x, i) => `<th style="${th}text-align:${i ? 'right' : 'left'};">${x}</th>`).join('')}</tr></thead>
+        <tbody>${top.map(t => `<tr style="border-bottom:1px solid #f1f5f9;"><td style="padding:7px 12px;">${escHtml(t.name || '—')} <span style="color:#9ca3af;">· ${escHtml(t.place || '')}</span></td>
+          <td style="padding:7px 12px;text-align:right;">${int(t.impressions)}</td><td style="padding:7px 12px;text-align:right;font-weight:700;">${int(t.views)}</td>
+          <td style="padding:7px 12px;text-align:right;">${pct(rate(t.views, t.impressions))}</td><td style="padding:7px 12px;text-align:right;">${int(t.requests)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </div>`; })() : ''}
+
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:24px;">
     <div style="${box}">
       <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:12px;">🧭 Parcours des inscrits de la période</div>
@@ -15461,7 +15488,8 @@ async function buildAdminAcquisitionLive(content){
       <li>Parcours = parmi les inscrits de la période, ceux qui ont ensuite envoyé une demande (séjour ou excursion), vu une demande acceptée, payé — jusqu'à aujourd'hui.</li>
       <li>Nouveaux clients payants = clients dont la toute 1re réservation payée tombe dans la période.</li>
       <li>Nouveaux hôtes / prestataires = personnes dont la 1re annonce / 1re excursion a été déposée sur la période.</li>
-      <li>Non mesurés sans outil d'analytics : visites, sources de trafic, taux de conversion visite → inscription ou réservation, rebond, pages par session, CPC, CPA.</li>
+      <li>Entonnoir des annonces = affichages d'une annonce dans les résultats de recherche → ouvertures de sa fiche → demandes de séjour → séjours vendus.</li>
+      <li>Non mesurés sans outil d'analytics : visites du site, sources de trafic, conversion visite → inscription, rebond, pages par session, CPC, CPA.</li>
     </ul>
   </details>`;
 }
@@ -15627,123 +15655,335 @@ async function buildAdminReservationsLive(content){
     </ul>
   </details>`;
 }
-function buildAdminHosts(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader){
-  return `${secHeader('🏠','KPI Hôtes','Engagement des propriétaires','linear-gradient(135deg,#7c2d12,#ea580c)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('Hôtes actifs',fmt(KPIS.activeHosts),'+34 ce mois',trend(KPIS.activeHosts,0.08),'#ea580c',true)}
-    ${kpiCard('Rev. moy. / hôte',fmtEur(KPIS.avgHostRevenue),'+€180 vs T-1',trend(KPIS.avgHostRevenue,0.08),'#1a7e4f',true)}
-    ${kpiCard('Rétention hôtes',fmtPct(KPIS.hostRetention),'+1.2pt MoM',trend(KPIS.hostRetention,0.03),'#0071c2',true)}
-    ${kpiCard('Churn hôtes',fmtPct(KPIS.hostChurn),'-0.4pt MoM',trend(KPIS.hostChurn,0.15),'#c00000',false)}
-    ${kpiCard('Temps réponse',KPIS.hostResponseTime+'h','Médiane',trend([2.4,2.1,1.9,2.0,1.8,2.2,1.8,1.7],0.1),'#e6a800',false)}
-    ${kpiCard('Taux acceptation',fmtPct(KPIS.requestAcceptRate),'+2.1pt MoM',trend(KPIS.requestAcceptRate,0.04),'#1a7e4f',true)}
-    ${kpiCard('Annulations hôtes',fmtPct(KPIS.hostCancelRate),'-0.6pt MoM',trend(KPIS.hostCancelRate,0.15),'#c00000',false)}
-    ${kpiCard('Annonces actives',fmt(KPIS.activeListings),'+12 ce mois',trend(KPIS.activeListings,0.06),'#ea580c',true)}
+/* ── Outils communs aux onglets admin « données réelles » ── */
+function adminKit(period, cmpLbl){
+  const compare = period !== 'all';
+  const N = v => Number(v) || 0;
+  const eur = v => N(v).toLocaleString('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits: 0 });
+  const eur2 = v => N(v).toLocaleString('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits: 2 });
+  const int = v => N(v).toLocaleString('fr-FR');
+  const pct = v => v == null ? '—' : (Math.round(v*1000)/10).toLocaleString('fr-FR') + ' %';
+  const ratio = (a, b) => N(b) > 0 ? N(a) / N(b) : null;
+  const dur = m => { if(m == null) return '—'; m = N(m); if(m < 1) return '< 1 min'; if(m < 60) return Math.round(m) + ' min';
+    if(m < 48*60) return (Math.round(m/6)/10).toLocaleString('fr-FR') + ' h'; return (Math.round(m/144)/10).toLocaleString('fr-FR') + ' j'; };
+  const same = () => `<span style="color:#6b7280;">= ${(cmpLbl || '').replace(/^vs /,'')}</span>`;
+  // kind : 'rate' (écart en points) ou montant/nombre (écart en %) ; lower = baisse souhaitée ; neutral = sans couleur
+  const delta = (c, p, kind, lower, neutral) => {
+    if(!compare || !cmpLbl || c == null || p == null) return '';
+    let txt, diff;
+    if(kind === 'rate'){ diff = c - p; txt = (diff >= 0 ? '+' : '') + (Math.round(diff*1000)/10).toLocaleString('fr-FR') + ' pt'; }
+    else { if(!p) return c ? `<span style="color:#6b7280;">nouveau ${cmpLbl}</span>` : same(); diff = (c - p) / p; txt = (diff >= 0 ? '+' : '') + Math.round(diff*100) + ' %'; }
+    if(Math.abs(diff) < 1e-9) return same();
+    const good = lower ? diff < 0 : diff > 0;
+    return `<span style="color:${neutral ? '#374151' : good ? '#1a7e4f' : '#c00000'};font-weight:600;">${diff > 0 ? '▲' : '▼'} ${txt}</span> <span style="color:#9ca3af;">${cmpLbl}</span>`;
+  };
+  const card = (label, value, sub, d) => `<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:16px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#6b7280;margin-bottom:6px;">${label}</div>
+      <div style="font-size:24px;font-weight:800;color:#111827;margin-bottom:4px;">${value}</div>
+      <div style="font-size:12px;color:#6b7280;line-height:1.5;">${sub || ''}</div>
+      ${d ? `<div style="font-size:12px;margin-top:6px;">${d}</div>` : ''}
+    </div>`;
+  const grid = cards => `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:24px;">${cards.join('')}</div>`;
+  const box = 'background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;';
+  const title = t => `<div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:12px;">${t}</div>`;
+  const tile = (l, v, s, c) => `<div style="background:#f8fafc;border:1px solid #e8ecf0;border-radius:10px;padding:12px 14px;">
+      <div style="font-size:12px;color:#6b7280;font-weight:600;">${l}</div>
+      <div style="font-size:20px;font-weight:800;color:${c || '#111827'};">${v}</div>
+      <div style="font-size:11px;color:#9ca3af;">${s || ''}</div></div>`;
+  const tiles = arr => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:20px;">${arr.join('')}</div>`;
+  const th = 'padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;color:#6b7280;white-space:nowrap;';
+  const table = (heads, rows, empty) => `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr style="background:#f8fafc;border-bottom:1px solid #e8ecf0;">${heads.map(([h, al]) => `<th style="${th}text-align:${al || 'left'};">${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.length ? rows.map((cells, i) => `<tr style="border-bottom:1px solid #f1f5f9;background:${i%2?'#fafbff':'#fff'};">${cells.map(([v, al, st]) => `<td style="padding:9px 12px;text-align:${al || 'left'};${st || ''}">${v}</td>`).join('')}</tr>`).join('')
+        : `<tr><td colspan="${heads.length}" style="padding:20px;text-align:center;color:#9ca3af;">${empty || 'Aucune donnée'}</td></tr>`}</tbody></table></div>`;
+  const bars = (rows, color, labelW) => { const mx = Math.max(1, ...rows.map(r => N(r[1]))); const tot = rows.reduce((a, r) => a + N(r[1]), 0);
+    return rows.map(([l, v, c]) => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+      <div style="width:${labelW || 130}px;font-size:13px;font-weight:600;">${l}</div>
+      <div style="flex:1;background:#f1f5f9;border-radius:20px;height:10px;overflow:hidden;"><div style="width:${N(v)/mx*100}%;height:100%;background:${c || color};border-radius:20px;"></div></div>
+      <div style="width:84px;text-align:right;font-size:13px;font-weight:700;">${int(v)} <span style="font-size:11.5px;color:#9ca3af;">${tot ? pct(N(v)/tot) : ''}</span></div>
+    </div>`).join(''); };
+  const header = (icon, name, sub, from, to, rerender) => {
+    const f = from ? from.toLocaleDateString('fr-FR') : '', t = to ? new Date(to.getTime() - 86400000).toLocaleDateString('fr-FR') : '';
+    return `<div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+      <div><div style="font-size:20px;font-weight:800;color:#111827;">${icon} ${name}</div>
+        <div style="font-size:13px;color:#6b7280;">${sub}${from ? ' · ' + (f === t ? 'le ' + f : 'du ' + f + ' au ' + t) : ''}${from && compare && cmpLbl ? ' · comparé ' + cmpLbl.replace(/^vs /,'à : ') : ''}</div></div>
+      ${rerender ? adminPeriodBar(period, rerender) : ''}
+    </div>`;
+  };
+  const defs = items => `<details style="font-size:12.5px;color:#6b7280;line-height:1.6;margin-top:16px;">
+      <summary style="cursor:pointer;font-weight:600;">Comment sont calculés ces chiffres</summary>
+      <ul style="margin:8px 0 0 18px;padding:0;">${items.map(i => `<li>${i}</li>`).join('')}</ul></details>`;
+  const pill = (t, bg, c) => `<span style="font-size:10.5px;font-weight:700;color:${c};background:${bg};padding:2px 8px;border-radius:10px;margin-right:4px;white-space:nowrap;">${t}</span>`;
+  const stars = r => r == null ? '—' : `<span style="color:#e6a800;">★</span> ${N(r).toLocaleString('fr-FR', {maximumFractionDigits:1})}`;
+  return { compare, N, eur, eur2, int, pct, ratio, dur, delta, card, grid, box, title, tile, tiles, table, bars, header, defs, pill, stars };
+}
+async function adminLoad(content, msg, rpc, args){
+  content.innerHTML = `<div style="text-align:center;padding:40px;color:#6b7280;">⏳ ${msg}…</div>`;
+  const { data, error } = await _sb.rpc(rpc, args || {});
+  if(error){ content.innerHTML = '<div style="padding:24px;color:#cc0000;">Erreur : '+escHtml(error.message)+'</div>'; return null; }
+  return data;
+}
+function adminPeriodArgs(){
+  const period = appState.adminKpiPeriod || 'month';
+  const [from, to, prevFrom, cmpLbl] = adminKpiRange(period);
+  const args = { p_from: from.toISOString(), p_to: to.toISOString() };
+  if(prevFrom) args.p_prev_from = prevFrom.toISOString();
+  return { period, from, to, cmpLbl, args };
+}
+
+/* ── Onglet Hôtes : données réelles (fn_admin_hosts) ── */
+async function buildAdminHostsLive(content){
+  const { period, from, to, cmpLbl, args } = adminPeriodArgs();
+  const data = await adminLoad(content, 'Calcul des indicateurs hôtes', 'fn_admin_hosts', args); if(!data) return;
+  const K = adminKit(period, cmpLbl), { N, eur, eur2, int, pct, ratio, dur, delta, card } = K;
+  const cur = data.current || {}, prev = data.previous || {}, now = data.now || {}, ret = data.retention || {};
+  const k = p => ({ selling: N(p.hosts_selling), avgGmv: ratio(p.gmv, p.hosts_selling), avgPayout: ratio(p.payouts, p.hosts_selling),
+    accept: ratio(p.accepted, p.decided), resp: p.response_minutes == null ? null : N(p.response_minutes),
+    msgResp: p.msg_reply_minutes == null ? null : N(p.msg_reply_minutes), msg24: ratio(p.msg_replied_24h, p.msg_conversations),
+    noReply: N(p.no_reply), cancels: N(p.host_cancels), newHosts: N(p.new_hosts) });
+  const C = k(cur), P = k(prev);
+  const retention = ratio(ret.kept, ret.prev_sellers);
+  const list = Array.isArray(data.list) ? data.list : [];
+  content.innerHTML = `
+  ${K.header('🏠', 'Hôtes et prestataires', 'Activité et qualité de service', from, to, 'buildAdminHostsLive')}
+  ${K.tiles([
+    K.tile('Hôtes et prestataires', int(now.hosts_total), `${int(now.hosts_online)} hôte(s) et ${int(now.providers_online)} prestataire(s) en ligne`),
+    K.tile('Offres en ligne', int(N(now.listings_online) + N(now.excursions_online)), `${int(now.listings_online)} annonce(s) · ${int(now.excursions_online)} excursion(s)`),
+    K.tile('Hôtes fondateurs', int(now.founders), 'Commission 0 % la 1re année'),
+    K.tile('Coordonnées bancaires', `${int(now.with_iban)} / ${int(now.online_total)}`, 'hôtes et prestataires en ligne avec IBAN', N(now.with_iban) < N(now.online_total) ? '#a06b00' : null),
+    K.tile('Calendriers synchronisés', int(now.with_ical), 'hôte(s) avec Airbnb / Booking'),
+    K.tile('Pénalités à retenir', eur2(now.penalties_open), 'sur les prochains versements', N(now.penalties_open) ? '#c00000' : null)])}
+  ${K.grid([
+    card('Hôtes ayant vendu', int(C.selling), `Au moins une vente sur la période · ${int(C.newHosts)} nouvel(s) hôte(s)`, delta(C.selling, P.selling)),
+    card('GMV moyen par hôte vendeur', C.avgGmv == null ? '—' : eur(C.avgGmv), 'Payé par les voyageurs', delta(C.avgGmv, P.avgGmv)),
+    card('Reversé moyen par hôte', C.avgPayout == null ? '—' : eur(C.avgPayout), 'Net hôte, pénalités déduites', delta(C.avgPayout, P.avgPayout)),
+    card('Rétention des hôtes', K.compare ? pct(retention) : '—', K.compare ? `${int(ret.kept)} sur ${int(ret.prev_sellers)} hôtes vendeurs de la période préc. vendent encore` : 'Choisir une période comparable', ''),
+    card('Taux d\'acceptation', pct(C.accept), `${int(cur.accepted)} acceptée(s) sur ${int(cur.decided)} tranchée(s)`, delta(C.accept, P.accept, 'rate')),
+    card('Demandes sans réponse', int(C.noReply), 'Expirées faute de réponse de l\'hôte', delta(C.noReply, P.noReply, null, true)),
+    card('Délai d\'acceptation', dur(C.resp), 'Médiane entre la demande et l\'acceptation', delta(C.resp, P.resp, null, true)),
+    card('Délai de réponse aux messages', dur(C.msgResp), `Médiane · ${pct(C.msg24)} des conversations répondues en moins de 24 h`, delta(C.msgResp, P.msgResp, null, true)),
+    card('Annulations par l\'hôte', int(C.cancels), `Acceptées par l'admin · ${eur2(cur.penalties)} de pénalités`, delta(C.cancels, P.cancels, null, true))])}
+  <div style="${K.box}margin-bottom:16px;">
+    ${K.title(`👥 Tous les hôtes et prestataires (${list.length})`)}
+    ${K.table([['Hôte'], ['Lieu'], ['En ligne', 'right'], ['Note', 'right'], ['Ventes', 'right'], ['GMV', 'right'], ['Reversé', 'right'], ['Acceptation', 'right'], ['Rép. messages', 'right'], ['Annul.', 'right'], ['Profil']],
+      list.map(h => [
+        [`<b>${escHtml(h.name || '—')}</b><div style="font-size:11px;color:#9ca3af;">inscrit le ${h.since ? new Date(h.since).toLocaleDateString('fr-FR') : '—'}</div>`],
+        [escHtml(h.place || '—')],
+        [`${int(h.listings_online)}${N(h.listings_total) > N(h.listings_online) ? `<span style="color:#9ca3af;"> / ${int(h.listings_total)}</span>` : ''}${N(h.excursions_online) ? ` · 🧭 ${int(h.excursions_online)}` : ''}`, 'right'],
+        [h.rating == null ? '—' : `${K.stars(h.rating)} <span style="color:#9ca3af;font-size:11px;">(${int(h.reviews)})</span>`, 'right', 'white-space:nowrap;'],
+        [int(h.sales), 'right'], [eur(h.gmv), 'right', 'font-weight:700;'], [eur(h.payout), 'right', 'color:#1a7e4f;'],
+        [h.acceptance_pct == null ? '—' : int(h.acceptance_pct) + ' %', 'right'],
+        [dur(h.msg_reply_minutes), 'right'],
+        [int(h.host_cancels), 'right', N(h.host_cancels) ? 'color:#c00000;font-weight:700;' : 'color:#9ca3af;'],
+        [`${h.founder ? K.pill('Fondateur', '#f1edff', '#7b61ff') : ''}${h.iban ? '' : K.pill('Sans IBAN', '#fff8e0', '#a06b00')}${h.ical ? K.pill('iCal', '#e8f0fb', '#003580') : ''}`]]),
+      'Aucun hôte')}
+    <div style="font-size:11.5px;color:#9ca3af;margin-top:8px;">Ventes, GMV et reversé : sur la période choisie. Note, acceptation, réponse aux messages et annulations : depuis le début.</div>
   </div>
-  <!-- Hôtes détail -->
-  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;overflow:hidden;">
-    <div style="padding:16px 20px;border-bottom:1px solid #e8ecf0;font-size:14px;font-weight:800;">Hôtes enregistrés</div>
-    <table style="width:100%;border-collapse:collapse;font-size:13px;">
-      <thead><tr style="background:#f8fafc;border-bottom:2px solid #e8ecf0;">
-        ${['Hôte','Ville','Logements','Note','Réservations','Temps réponse','Superhost','Statut'].map(h=>`<th style="padding:10px 14px;text-align:left;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.3px;color:#6b7280;">${h}</th>`).join('')}
-      </tr></thead>
-      <tbody>
-        ${hostsData.map((h,i)=>`<tr style="border-bottom:1px solid #f1f5f9;background:${i%2===0?'#fff':'#fafbff'};">
-          <td style="padding:10px 14px;"><div style="display:flex;align-items:center;gap:8px;">
-            <div style="width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--blue-l));color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;">${h.avatar}</div>
-            <div><div style="font-weight:700;">${h.firstName} ${h.lastName}</div><div style="font-size:11px;color:#9ca3af;">Depuis ${new Date(h.memberSince).getFullYear()}</div></div>
-          </div></td>
-          <td style="padding:10px 14px;">${h.city}, ${h.country}</td>
-          <td style="padding:10px 14px;font-weight:600;">${h.properties.length}</td>
-          <td style="padding:10px 14px;"><span style="color:#e6a800;font-weight:700;">${h.rating}★</span></td>
-          <td style="padding:10px 14px;font-weight:600;">${h.totalStays}</td>
-          <td style="padding:10px 14px;">${h.responseTime}</td>
-          <td style="padding:10px 14px;">${h.superhost?'<span style="background:#fff0f2;color:#FF385C;font-size:11px;font-weight:700;padding:3px 8px;border-radius:20px;">🏆 OUI</span>':'—'}</td>
-          <td style="padding:10px 14px;"><span style="background:#e8f9f0;color:#1a7e4f;font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;">ACTIF</span></td>
-        </tr>`).join('')}
-      </tbody>
-    </table>
-  </div>`;
+  ${K.defs([
+    'Hôte vendeur = hôte ou prestataire avec au moins une vente (payée, non annulée) sur la période.',
+    'Rétention = parmi les hôtes qui ont vendu sur la période précédente, part de ceux qui vendent encore sur la période choisie.',
+    'Délai de réponse aux messages = médiane entre le 1er message du voyageur et la 1re réponse de l\'hôte dans la conversation.',
+    'Non mesurés : vérification d\'identité des hôtes (KYC, en pause), statut « Superhost » (n\'existe pas).'])}`;
 }
 
-function buildAdminQuality(KPIS,fmt,fmtPct,trend,kpiCard,secHeader){
-  return `${secHeader('⭐','KPI Qualité & Satisfaction','Fidélisation & réputation','linear-gradient(135deg,#854d0e,#ca8a04)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('Note moyenne',KPIS.avgRating+' / 5','Très bien ✅',trend([4.5,4.6,4.6,4.7,4.7,4.8,4.7,4.7],0.02),'#e6a800',true)}
-    ${kpiCard('Total avis',fmt(KPIS.totalReviews),'+124 ce mois',trend(KPIS.totalReviews,0.06),'#0071c2',true)}
-    ${kpiCard('NPS',KPIS.nps+'/100','Score Promoteur Net',trend([60,62,64,63,66,67,68,68],0.04),'#7b61ff',true)}
-    ${kpiCard('Taux réclamation',fmtPct(KPIS.complaintRate),'-0.3pt MoM',trend(KPIS.complaintRate,0.15),'#c00000',false)}
-    ${kpiCard('Temps réponse support',KPIS.supportResponseTime+'h','-0.8h MoM',trend([4.2,3.8,3.2,2.8,2.5,2.3,2.4,2.3],0.1),'#1a7e4f',false)}
-    ${kpiCard('Taux retour utilisateur',fmtPct(KPIS.returnUserRate),'+2.4pt vs T-1',trend(KPIS.returnUserRate,0.08),'#0071c2',true)}
+/* ── Onglet Qualité : données réelles (fn_admin_quality) ── */
+async function buildAdminQualityLive(content){
+  const { period, from, to, cmpLbl, args } = adminPeriodArgs();
+  const data = await adminLoad(content, 'Calcul des indicateurs qualité', 'fn_admin_quality', args); if(!data) return;
+  const K = adminKit(period, cmpLbl), { N, int, pct, ratio, dur, delta, card } = K;
+  const cur = data.current || {}, prev = data.previous || {}, all = data.all_time || {};
+  const k = p => ({ rating: p.rating == null ? null : N(p.rating), reviews: N(p.reviews), rate: ratio(p.reviews, p.ended),
+    low: ratio(p.low_reviews, p.reviews), guest: p.guest_rating == null ? null : N(p.guest_rating),
+    msgResp: p.msg_reply_minutes == null ? null : N(p.msg_reply_minutes), msg24: ratio(p.msg_replied_24h, p.msg_conversations),
+    hostCancel: ratio(p.cancel_host, p.paid) });
+  const C = k(cur), P = k(prev);
+  const D = cur.dist || {};
+  const recent = Array.isArray(data.recent) ? data.recent : [], low = Array.isArray(data.low_items) ? data.low_items : [];
+  const fmtR = r => r == null ? '—' : N(r).toLocaleString('fr-FR', {maximumFractionDigits:2}) + ' / 5';
+  content.innerHTML = `
+  ${K.header('⭐', 'Qualité', 'Avis, réactivité et fiabilité', from, to, 'buildAdminQualityLive')}
+  ${K.grid([
+    card('Note moyenne', fmtR(C.rating), `${int(C.reviews)} avis sur la période · ${fmtR(all.rating)} depuis le début (${int(all.reviews)} avis)`, C.rating != null && P.rating != null ? delta(C.rating, P.rating) : ''),
+    card('Avis reçus', int(C.reviews), `${int(cur.reviews_stays)} séjour(s) · ${int(cur.reviews_excursions)} excursion(s)`, delta(C.reviews, P.reviews)),
+    card('Taux d\'avis', pct(C.rate), `Avis reçus ÷ ${int(cur.ended)} séjour(s) et excursion(s) terminé(s)`, delta(C.rate, P.rate, 'rate')),
+    card('Avis négatifs', pct(C.low), `${int(cur.low_reviews)} avis de 3 étoiles ou moins`, delta(C.low, P.low, 'rate', true)),
+    card('Note des voyageurs par les hôtes', fmtR(C.guest), `${int(cur.guest_reviews)} évaluation(s) de voyageurs`, C.guest != null && P.guest != null ? delta(C.guest, P.guest, null, false, true) : ''),
+    card('Réponse aux messages', dur(C.msgResp), `Médiane hôte · ${pct(C.msg24)} répondus en moins de 24 h`, delta(C.msgResp, P.msgResp, null, true)),
+    card('Annulations par l\'hôte', pct(C.hostCancel), `${int(cur.cancel_host)} sur ${int(cur.paid)} réservation(s) payée(s) · ${int(cur.cancel_guest)} annulée(s) par le voyageur`, delta(C.hostCancel, P.hostCancel, 'rate', true))])}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:24px;">
+    <div style="${K.box}">${K.title('📊 Répartition des notes de la période')}
+      ${K.bars([['★★★★★', D['5'], '#1a7e4f'], ['★★★★', D['4'], '#5cb85c'], ['★★★', D['3'], '#e6a800'], ['★★', D['2'], '#ff6b35'], ['★', D['1'], '#c00000']], '#0071c2', 90)}</div>
+    <div style="${K.box}">${K.title('⚠️ Offres les moins bien notées (moyenne < 4, depuis le début)')}
+      ${low.length ? low.map(l => `<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">
+        <div>${l.kind === 'excursion' ? '🧭' : '🏠'} ${escHtml(l.item || '—')}</div><div style="white-space:nowrap;font-weight:700;">${K.stars(l.rating)} <span style="font-weight:400;color:#9ca3af;font-size:11px;">(${int(l.reviews)} avis)</span></div></div>`).join('')
+        : '<div style="font-size:13px;color:#9ca3af;">Aucune offre sous 4 / 5</div>'}</div>
   </div>
-  <!-- NPS gauge -->
-  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:24px;text-align:center;">
-    <div style="font-size:14px;font-weight:800;margin-bottom:20px;">🎯 Net Promoter Score (NPS)</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;max-width:600px;margin:0 auto;">
-      ${[['😡 Détracteurs','0–6','18%','#c00000'],['😐 Passifs','7–8','14%','#e6a800'],['😍 Promoteurs','9–10','68%','#1a7e4f']].map(([l,r,p,c])=>`
-        <div style="background:${c}12;border:1.5px solid ${c}33;border-radius:10px;padding:16px;">
-          <div style="font-size:14px;font-weight:700;margin-bottom:4px;">${l}</div>
-          <div style="font-size:12px;color:#6b7280;margin-bottom:8px;">Score ${r}</div>
-          <div style="font-size:28px;font-weight:900;color:${c};">${p}</div>
-        </div>`).join('')}
-    </div>
-    <div style="margin-top:20px;font-size:36px;font-weight:900;color:#7b61ff;">NPS = 68</div>
-    <div style="font-size:13px;color:#6b7280;margin-top:4px;">Excellent (cible: > 50)</div>
-  </div>`;
-}
-
-function buildAdminPayments(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader){
-  return `${secHeader('💳','KPI Paiements','Sécurisation des flux financiers','linear-gradient(135deg,#1a4d2e,#166534)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('Volume paiements',fmtEur(KPIS.paymentVolume),'= GMV total',trend(KPIS.paymentVolume,0.1),'#1a7e4f',true)}
-    ${kpiCard('Taux de succès',fmtPct(KPIS.paymentSuccessRate),'Objectif: >97% ✅',trend([96.8,97.1,97.4,97.6,97.8,97.9,97.8,97.8],0.01),'#1a7e4f',true)}
-    ${kpiCard('Taux de fraude',fmtPct(KPIS.fraudRate,3),'Cible: <0.1% ✅',trend([0.12,0.11,0.10,0.09,0.09,0.08,0.08,0.08],0.1),'#c00000',false)}
-    ${kpiCard('Chargebacks',KPIS.chargebacks+' ce mois','Seuil VISA: <1%',trend([6,5,5,4,4,3,3,3],0.15),'#c00000',false)}
-    ${kpiCard('Délai payout hôtes',KPIS.avgPayoutDelay+' jours','Après check-out',trend([3.2,2.9,2.8,2.6,2.5,2.4,2.4,2.4],0.08),'#0071c2',false)}
-    ${kpiCard('Commissions perçues',fmtEur(KPIS.commissionTotal),'7% du GMV',trend(KPIS.commissionTotal,0.1),'#003580',true)}
-    ${kpiCard('Paiements échoués',KPIS.failedPayments+' ce mois','-4 vs mois dernier',trend([18,16,15,14,13,12,12,12],0.1),'#e6a800',false)}
-  </div>`;
-}
-
-function buildAdminRisk(KPIS,fmt,fmtPct,trend,kpiCard,secHeader){
-  const alerts=[
-    {level:'⚠️',type:'Compte suspect',detail:'Activité anormale détectée sur #USR-4821',time:'Il y a 2h',color:'#e6a800'},
-    {level:'🔴',type:'Transaction frauduleuse',detail:'Paiement refusé pour motif fraude — #TRX-8844',time:'Il y a 5h',color:'#c00000'},
-    {level:'ℹ️',type:'KYC en attente',detail:'23 dossiers de vérification à traiter',time:'Aujourd\'hui',color:'#0071c2'},
-    {level:'⚠️',type:'Annonce signalée',detail:'Logement #ANN-K7L8M9N0 signalé par 2 utilisateurs',time:'Hier',color:'#e6a800'},
-  ];
-  return `${secHeader('⚠️','KPI Risque & Fraude','Protection de la plateforme','linear-gradient(135deg,#7c0000,#c00000)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('Comptes suspects',KPIS.suspiciousAccounts+' détectés','Revue requise',trend([12,10,9,8,7,7,7,7],0.15),'#c00000',false)}
-    ${kpiCard('Transactions frauduleuses',KPIS.fraudTransactions+' ce mois','-1 vs mois dernier',trend([5,4,4,3,3,2,2,2],0.2),'#c00000',false)}
-    ${kpiCard('Annonces frauduleuses',KPIS.fraudListings+' détectée','Retirée ✅',trend([3,2,2,1,1,1,1,1],0.2),'#e6a800',false)}
-    ${kpiCard('Taux de litiges',fmtPct(KPIS.disputeRate),'-0.2pt MoM',trend([1.0,0.9,0.8,0.7,0.6,0.6,0.6,0.6],0.1),'#c00000',false)}
-    ${kpiCard('Signalements users',KPIS.userReports+' actifs','En cours d\'analyse',trend([20,18,16,15,14,14,14,14],0.1),'#e6a800',false)}
-    ${kpiCard('KYC en attente',KPIS.kycPending+' dossiers','Délai max: 48h',trend([34,30,28,26,24,23,23,23],0.08),'#0071c2',false)}
+  <div style="${K.box}">
+    ${K.title('💬 Derniers avis de la période')}
+    ${recent.length ? recent.map(r => `<div style="padding:10px 0;border-bottom:1px solid #f1f5f9;">
+      <div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;">
+        <div><b>${escHtml(r.author || '—')}</b> · ${r.kind === 'excursion' ? '🧭' : '🏠'} ${escHtml(r.item || '—')}</div>
+        <div style="white-space:nowrap;">${K.stars(r.rating)} <span style="color:#9ca3af;font-size:11px;">${new Date(r.created_at).toLocaleDateString('fr-FR')}</span></div></div>
+      ${r.comment ? `<div style="font-size:12.5px;color:#4b5563;margin-top:4px;">${escHtml(r.comment)}</div>` : ''}</div>`).join('')
+      : '<div style="font-size:13px;color:#9ca3af;">Aucun avis sur la période</div>'}
   </div>
-  <!-- Alertes actives -->
-  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;overflow:hidden;">
-    <div style="padding:16px 20px;border-bottom:1px solid #e8ecf0;font-size:14px;font-weight:800;">🚨 Alertes actives (${alerts.length})</div>
-    ${alerts.map(a=>`<div style="padding:14px 20px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;gap:14px;">
-      <div style="font-size:22px;">${a.level}</div>
-      <div style="flex:1;"><div style="font-size:14px;font-weight:700;color:#111827;">${a.type}</div><div style="font-size:13px;color:#6b7280;">${a.detail}</div></div>
-      <div style="font-size:12px;color:#9ca3af;">${a.time}</div>
-      <button onclick="showToast('Action effectuée','var(--green)')" style="background:${a.color}12;color:${a.color};padding:6px 14px;border-radius:8px;border:1px solid ${a.color}44;font-size:12px;font-weight:700;cursor:pointer;">Traiter</button>
-    </div>`).join('')}
-  </div>`;
+  ${K.defs([
+    'Note moyenne et répartition = avis laissés par les voyageurs sur la période (séjours et excursions).',
+    'Taux d\'avis = avis reçus sur la période ÷ séjours et excursions terminés sur la période (approximation : un avis peut porter sur un séjour terminé avant).',
+    'Note des voyageurs = évaluations que les hôtes donnent aux voyageurs.',
+    'Non mesurés : NPS (pas d\'enquête de recommandation), taux de réclamation et délai de réponse du support (pas d\'outil de support).'])}`;
 }
 
-function buildAdminTech(KPIS,fmt,fmtPct,trend,kpiCard,secHeader){
-  return `${secHeader('⚙️','KPI Technique','Performance & stabilité plateforme','linear-gradient(135deg,#1e1b4b,#4338ca)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('Temps de chargement',KPIS.loadTime+'s','Cible: <2s ✅',trend([2.4,2.2,2.0,1.9,1.8,1.8,1.8,1.8],0.05),'#1a7e4f',false)}
-    ${kpiCard('Uptime',fmtPct(KPIS.uptime,2),'SLA: >99.9% ✅',trend([99.91,99.92,99.93,99.94,99.94,99.95,99.94,99.94],0.001),'#1a7e4f',true)}
-    ${kpiCard('Erreurs serveur',KPIS.serverErrors+' / mois','-8 vs mois dernier',trend([18,14,12,10,8,6,4,4],0.2),'#c00000',false)}
-    ${kpiCard('Crash mobile',fmtPct(KPIS.mobileCrash),'Taux de crash app',trend([0.8,0.6,0.5,0.4,0.3,0.3,0.3,0.3],0.15),'#c00000',false)}
-    ${kpiCard('Temps réponse API',KPIS.apiResponseTime+'ms','Médiane P50',trend([180,165,150,140,130,124,125,124],0.05),'#0071c2',false)}
-    ${kpiCard('Croissance MoM',fmtPct(KPIS.momGrowth),'Réservations',trend([8.2,9.1,10.4,11.2,12.4,12.1,12.6,12.4],0.08),'#7b61ff',true)}
-    ${kpiCard('Repeat booking',fmtPct(KPIS.repeatBookingRate),'+3.2pt vs T-1',trend([22,24,25,27,28.7,28,29,28.7],0.06),'#0071c2',true)}
-    ${kpiCard('Pays actifs',KPIS.activeCountries+' pays','Expansion en cours',trend([12,14,15,16,17,18,18,18],0.04),'#ea580c',true)}
-  </div>`;
+/* ── Onglet Paiements : données réelles (fn_admin_payments) ── */
+async function buildAdminPaymentsLive(content){
+  const { period, from, to, cmpLbl, args } = adminPeriodArgs();
+  const data = await adminLoad(content, 'Calcul des indicateurs de paiement', 'fn_admin_payments', args); if(!data) return;
+  const K = adminKit(period, cmpLbl), { N, eur, eur2, int, pct, ratio, dur, delta, card } = K;
+  const cur = data.current || {}, prev = data.previous || {}, now = data.now || {};
+  const k = p => ({ n: N(p.payments), amount: N(p.amount), revenue: N(p.revenue), payouts: N(p.payouts),
+    payRate: ratio(p.accepted_paid, p.accepted), payMin: p.pay_minutes == null ? null : N(p.pay_minutes),
+    timeout: N(p.payment_timeout), refunds: N(p.refunds), avg: ratio(p.amount, p.payments) });
+  const C = k(cur), P = k(prev);
+  const methods = Object.entries(cur.methods || {}).map(([m, n]) => [escHtml(m === 'card (test)' ? 'Carte (mode test)' : m), n]);
+  const recent = Array.isArray(data.recent) ? data.recent : [];
+  content.innerHTML = `
+  ${K.header('💳', 'Paiements', 'Encaissements, reversements et remboursements', from, to, 'buildAdminPaymentsLive')}
+  <div style="background:#fff8e0;border:1px solid #f5d27a;border-radius:10px;padding:10px 14px;font-size:12.5px;color:#7a5200;margin-bottom:16px;">
+    Paiement en <b>mode test</b> : les montants sont enregistrés mais aucun argent n'est réellement encaissé ni reversé.</div>
+  ${K.tiles([
+    K.tile('En attente de paiement', int(now.awaiting_payment), `${eur(now.awaiting_amount)} attendus (24 h pour payer)`),
+    K.tile('À reverser aux hôtes', eur(now.upcoming_payouts), 'séjours payés pas encore terminés'),
+    K.tile('Hôtes sans IBAN', int(now.owed_no_iban), `${eur(now.owed_no_iban_amount)} à leur reverser`, N(now.owed_no_iban) ? '#a06b00' : null),
+    K.tile('Pénalités ouvertes', eur2(now.penalties_open), `${int(now.penalties_open_count)} hôte(s) concerné(s)`, N(now.penalties_open) ? '#c00000' : null)])}
+  ${K.grid([
+    card('Paiements reçus', int(C.n), `Panier moyen ${C.avg == null ? '—' : eur(C.avg)}`, delta(C.n, P.n)),
+    card('Montant encaissé', eur(C.amount), 'Payé par les voyageurs, frais compris', delta(C.amount, P.amount)),
+    card('Commissions et frais perçus', eur2(C.revenue), 'Revenu MyTunigo sur ces paiements', delta(C.revenue, P.revenue)),
+    card('Dû aux hôtes', eur2(C.payouts), 'Net hôte de ces paiements', delta(C.payouts, P.payouts, null, false, true)),
+    card('Paiement après acceptation', pct(C.payRate), `${int(cur.accepted_paid)} payée(s) sur ${int(cur.accepted)} acceptée(s)`, delta(C.payRate, P.payRate, 'rate')),
+    card('Délai de paiement', dur(C.payMin), 'Médiane entre l\'acceptation et le paiement', delta(C.payMin, P.payMin, null, true)),
+    card('Paiements non faits à temps', int(C.timeout), 'Acceptées puis expirées sans paiement', delta(C.timeout, P.timeout, null, true)),
+    card('Remboursements', eur2(C.refunds), `${int(cur.refunds_count)} remboursement(s)`, delta(C.refunds, P.refunds, null, true)),
+    card('Excursions payées sur place', eur(cur.exc_on_site), `${eur(cur.exc_online)} payés en ligne`, ''),
+    card('Pénalités hôtes', eur2(cur.penalties), `Créées sur la période · ${eur2(cur.penalties_deducted)} déjà retenus`, '')])}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:16px;">
+    <div style="${K.box}">${K.title('💳 Moyens de paiement')}${methods.length ? K.bars(methods, '#0071c2', 140) : '<div style="font-size:13px;color:#9ca3af;">Aucun paiement sur la période</div>'}</div>
+  </div>
+  <div style="${K.box}">
+    ${K.title('🧾 Derniers paiements de la période')}
+    ${K.table([['Payé le'], ['Réf.'], ['Voyageur'], ['Offre'], ['Moyen'], ['Montant', 'right'], ['Revenu', 'right'], ['Net hôte', 'right'], ['Statut']],
+      recent.map(r => [
+        [new Date(r.paid_at).toLocaleString('fr-FR', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}), 'left', 'white-space:nowrap;'],
+        [escHtml(r.reference || '—'), 'left', 'font-family:monospace;font-size:11.5px;color:#6b7280;'],
+        [escHtml(r.guest_name || '—')], [`${r.kind === 'excursion' ? '🧭' : '🏠'} ${escHtml(r.item_name || '—')}`],
+        [escHtml(r.payment_method === 'card (test)' ? 'Carte (test)' : (r.payment_method || '—'))],
+        [eur2(r.amount), 'right', 'font-weight:700;'], [r.revenue == null ? '—' : eur2(r.revenue), 'right', 'color:#003580;'],
+        [r.payout == null ? '—' : eur2(r.payout), 'right', 'color:#1a7e4f;'],
+        [escHtml(r.status) + (N(r.refund) ? ` · remb. ${eur2(r.refund)}` : '')]]), 'Aucun paiement sur la période')}
+  </div>
+  ${K.defs([
+    'Paiements reçus = séjours et excursions payés sur la période (date du paiement), quel que soit leur statut aujourd\'hui.',
+    'À reverser aux hôtes = net hôte des séjours et excursions payés dont le statut est encore « confirmée ».',
+    'Hôtes sans IBAN = hôtes qui ont de l\'argent à recevoir mais n\'ont pas renseigné leurs coordonnées bancaires.',
+    'Non mesurés tant que le paiement est en mode test : taux de succès, paiements échoués, fraude, chargebacks, délai réel de reversement.'])}`;
+}
+
+/* ── Onglet Risque : données réelles (fn_admin_risk) ── */
+async function buildAdminRiskLive(content){
+  const data = await adminLoad(content, 'Analyse des signaux de risque', 'fn_admin_risk'); if(!data) return;
+  const K = adminKit('all', ''), { N, int } = K;
+  const q = data.queue || {}, st = data.stats || {};
+  const wg = Array.isArray(data.watch_guests) ? data.watch_guests : [], wh = Array.isArray(data.watch_hosts) ? data.watch_hosts : [];
+  const alerts = [];
+  if(N(q.listings_pending)) alerts.push(['🏠', `${int(q.listings_pending)} annonce(s) en attente de validation`, 'annonces', '#a06b00']);
+  if(N(q.listings_changes)) alerts.push(['✏️', `${int(q.listings_changes)} modification(s) d'annonce à valider`, 'annonces', '#a06b00']);
+  if(N(q.excursions_pending)) alerts.push(['🧭', `${int(q.excursions_pending)} excursion(s) en attente de validation`, 'excursions', '#a06b00']);
+  if(N(q.deletions)) alerts.push(['🗑️', `${int(q.deletions)} demande(s) de suppression en attente${q.deletions_oldest ? ' depuis le ' + new Date(q.deletions_oldest).toLocaleDateString('fr-FR') : ''}`, 'comptes', '#c00000']);
+  if(N(q.profile_changes)) alerts.push(['🪪', `${int(q.profile_changes)} demande(s) de correction de profil`, 'corrections', '#a06b00']);
+  if(N(q.host_cancels)) alerts.push(['🚫', `${int(q.host_cancels)} demande(s) d'annulation hôte à trancher`, 'annulations', '#c00000']);
+  if(wg.length) alerts.push(['👀', `${wg.length} voyageur(s) à surveiller (paiements non faits ou annulations répétées)`, null, '#7b61ff']);
+  if(wh.length) alerts.push(['👀', `${wh.length} hôte(s) à surveiller (demandes sans réponse ou annulations)`, null, '#7b61ff']);
+  content.innerHTML = `
+  ${K.header('🛡️', 'Risque', 'Files d\'attente et comportements à surveiller (90 derniers jours)')}
+  ${K.tiles([
+    K.tile('Annonces à valider', int(N(q.listings_pending) + N(q.listings_changes)), `${int(q.listings_pending)} nouvelle(s) · ${int(q.listings_changes)} modification(s)`, N(q.listings_pending) + N(q.listings_changes) ? '#a06b00' : null),
+    K.tile('Excursions à valider', int(q.excursions_pending), '', N(q.excursions_pending) ? '#a06b00' : null),
+    K.tile('Suppressions en attente', int(q.deletions), 'annonces et comptes', N(q.deletions) ? '#c00000' : null),
+    K.tile('Annulations hôte à trancher', int(q.host_cancels), '', N(q.host_cancels) ? '#c00000' : null),
+    K.tile('Corrections de profil', int(q.profile_changes), ''),
+    K.tile('Pénalités ouvertes', int(q.penalties_open), 'hôte(s)')])}
+  <div style="${K.box}margin-bottom:20px;">
+    ${K.title(`🚨 À traiter (${alerts.length})`)}
+    ${alerts.length ? alerts.map(([ic, t, tab, c]) => `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
+      <span style="font-size:18px;">${ic}</span><div style="flex:1;font-size:13.5px;font-weight:600;color:${c};">${t}</div>
+      ${tab ? `<button onclick="switchAdminTab('${tab}')" style="padding:5px 12px;border-radius:7px;border:1px solid #d1d5db;background:#fff;font-size:12px;font-weight:700;cursor:pointer;">Ouvrir</button>` : ''}</div>`).join('')
+      : '<div style="font-size:13px;color:#1a7e4f;font-weight:600;">✅ Rien à traiter</div>'}
+  </div>
+  ${K.grid([
+    K.card('Annonces refusées', int(st.listings_rejected_90d), 'À la modération, 90 derniers jours'),
+    K.card('Comptes sans téléphone', `${int(st.accounts_no_phone)} / ${int(st.accounts)}`, 'Profils sans numéro renseigné'),
+    K.card('Hôtes en ligne sans IBAN', int(st.hosts_no_iban), 'Impossible de les payer en l\'état')])}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;">
+    <div style="${K.box}">${K.title('👀 Voyageurs à surveiller')}
+      ${K.table([['Voyageur'], ['Demandes', 'right'], ['Non payées', 'right'], ['Annulées après paiement', 'right']],
+        wg.map(g => [[`<b>${escHtml(g.name || '—')}</b>`], [int(g.requests), 'right'], [int(g.unpaid), 'right', N(g.unpaid) >= 3 ? 'color:#c00000;font-weight:700;' : ''], [int(g.cancels), 'right', N(g.cancels) >= 2 ? 'color:#c00000;font-weight:700;' : '']]),
+        'Aucun voyageur à surveiller')}</div>
+    <div style="${K.box}">${K.title('👀 Hôtes à surveiller')}
+      ${K.table([['Hôte'], ['Demandes', 'right'], ['Sans réponse', 'right'], ['Refusées', 'right'], ['Annulations', 'right']],
+        wh.map(h => [[`<b>${escHtml(h.name || '—')}</b>`], [int(h.requests), 'right'], [int(h.no_reply), 'right', N(h.no_reply) >= 3 ? 'color:#c00000;font-weight:700;' : ''], [int(h.refused), 'right'], [int(h.host_cancels), 'right', N(h.host_cancels) ? 'color:#c00000;font-weight:700;' : '']]),
+        'Aucun hôte à surveiller')}</div>
+  </div>
+  ${K.defs([
+    'Voyageur à surveiller = au moins 3 demandes acceptées puis non payées, ou au moins 2 annulations après paiement, sur 90 jours.',
+    'Hôte à surveiller = au moins 3 demandes laissées sans réponse, ou au moins une annulation hôte, sur 90 jours.',
+    'Non mesurés : comptes et annonces frauduleux, transactions frauduleuses, litiges, signalements (pas de bouton « signaler »), KYC (vérification d\'identité en pause).'])}`;
+}
+
+/* ── Onglet Technique : données réelles (fn_admin_tech) ── */
+async function buildAdminTechLive(content){
+  const data = await adminLoad(content, 'Lecture de l\'état technique', 'fn_admin_tech'); if(!data) return;
+  const K = adminKit('all', ''), { N, int, pct, ratio } = K;
+  const cron = Array.isArray(data.cron) ? data.cron : [], http = data.http || {}, push = data.push || {};
+  const ical = Array.isArray(data.ical) ? data.ical : [], ex = data.ical_exports || {}, em = data.emails_7d || {}, db = data.db || {};
+  const failed = cron.filter(j => N(j.failed_24h) || j.last_status === 'failed');
+  const icalErr = ical.filter(c => c.last_status && c.last_status !== 'ok');
+  const ago = d => { if(!d) return 'jamais'; const m = (Date.now() - new Date(d).getTime()) / 60000;
+    return m < 60 ? `il y a ${Math.max(0, Math.round(m))} min` : m < 2880 ? `il y a ${Math.round(m/60)} h` : `il y a ${Math.round(m/1440)} j`; };
+  const mb = b => (N(b) / 1048576).toLocaleString('fr-FR', {maximumFractionDigits: 1}) + ' Mo';
+  const ok = (good, t) => `<span style="color:${good ? '#1a7e4f' : '#c00000'};font-weight:700;">${good ? '✅' : '❌'} ${t}</span>`;
+  content.innerHTML = `
+  ${K.header('⚙️', 'Technique', 'Tâches automatiques, notifications, synchronisations et base de données')}
+  ${K.tiles([
+    K.tile('Tâches automatiques', `${cron.length - failed.length} / ${cron.length}`, failed.length ? `${failed.length} en échec sur 24 h` : 'toutes OK sur 24 h', failed.length ? '#c00000' : '#1a7e4f'),
+    K.tile('Appels serveur', pct(ratio(http.ok, http.total)), `${int(http.ok)} OK · ${int(http.errors)} erreur(s) depuis ${http.since ? new Date(http.since).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}) : '—'}`, N(http.errors) ? '#a06b00' : '#1a7e4f'),
+    K.tile('Notifications push', int(push.sent_24h), `envoyées sur 24 h · ${int(push.pending)} en file · ${int(push.errors)} erreur(s)`, N(push.errors) ? '#c00000' : null),
+    K.tile('Appareils abonnés', int(push.subscriptions), `${int(push.subscribers)} utilisateur(s)`),
+    K.tile('Calendriers importés', `${ical.length - icalErr.length} / ${ical.length}`, icalErr.length ? `${icalErr.length} en erreur` : 'synchronisation OK', icalErr.length ? '#c00000' : '#1a7e4f'),
+    K.tile('Base de données', mb(db.size_bytes), 'espace utilisé')])}
+  <div style="${K.box}margin-bottom:20px;">
+    ${K.title('⏱️ Tâches automatiques (7 derniers jours)')}
+    ${K.table([['Tâche'], ['Fréquence'], ['Dernière exécution'], ['Exécutions 24 h', 'right'], ['Échecs 24 h', 'right'], ['État']],
+      cron.map(j => [[`<b>${escHtml(j.jobname)}</b>${j.last_error ? `<div style="font-size:11px;color:#c00000;">${escHtml(j.last_error)}</div>` : ''}`],
+        [`<code style="font-size:11.5px;">${escHtml(j.schedule)}</code>`], [ago(j.last_run)], [int(j.runs_24h), 'right'],
+        [int(j.failed_24h), 'right', N(j.failed_24h) ? 'color:#c00000;font-weight:700;' : 'color:#9ca3af;'],
+        [j.active === false ? K.pill('Désactivée', '#f1f3f5', '#6b7280') : ok(j.last_status !== 'failed', j.last_status === 'failed' ? 'Échec' : 'OK')]]), 'Aucune tâche')}
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-bottom:16px;">
+    <div style="${K.box}">${K.title('📅 Synchronisation des calendriers (Airbnb / Booking)')}
+      ${K.table([['Annonce'], ['Plateforme'], ['Dernière synchro'], ['Dates', 'right'], ['État']],
+        ical.map(c => [[escHtml(c.listing || '—')], [escHtml(c.platform || '—')], [ago(c.last_sync_at)], [int(c.last_count), 'right'],
+          [ok(c.last_status === 'ok', c.last_status === 'ok' ? 'OK' : escHtml(c.last_error || c.last_status || 'jamais synchronisé')) + (N(c.last_conflicts) ? `<div style="font-size:11px;color:#a06b00;">${int(c.last_conflicts)} conflit(s)</div>` : '')]]),
+        'Aucun calendrier importé')}
+      <div style="font-size:12px;color:#6b7280;margin-top:8px;">Export vers Airbnb / Booking : ${int(ex.tokens)} lien(s), ${int(ex.read_24h)} lu(s) sur 24 h.</div></div>
+    <div style="${K.box}">${K.title('🗄️ Base de données')}
+      ${K.table([['Table'], ['Lignes', 'right']], (db.tables || []).map(t => [[`<code style="font-size:12px;">${escHtml(t.name)}</code>`], [int(t.rows), 'right']]))}
+      <div style="font-size:12px;color:#6b7280;margin-top:8px;">E-mails d'avis sur 7 jours : ${int(em.review_requests)} demande(s), ${int(em.review_reminders)} relance(s).</div></div>
+  </div>
+  ${K.defs([
+    'Tâches automatiques = tâches planifiées de la base (expiration des paiements, synchro iCal, notifications, demandes d\'avis…).',
+    'Appels serveur = appels faits par ces tâches aux fonctions du site (conservés quelques heures par Supabase).',
+    'Non mesurés : temps de chargement des pages, disponibilité (uptime), temps de réponse de l\'API, plantages de l\'application mobile (il faudrait un outil de supervision).',
+    'Croissance, clients qui reviennent : voir Vue d\'ensemble et Business. Pays actifs : non mesuré (pays des profils non renseigné).'])}`;
 }
 
 /* ===================== MOBILE NAV ===================== */
