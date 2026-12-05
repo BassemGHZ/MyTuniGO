@@ -1919,7 +1919,7 @@ async function handleLogin(){
     return;
   }
 
-  const meta = data.user?.user_metadata || {};
+  const meta = neutralizeDeep(data.user?.user_metadata || {});
 
   const appMeta = data.user?.app_metadata || {};
   const { data: prof } = await _sb.rpc('get_my_profile').maybeSingle();
@@ -2019,9 +2019,41 @@ async function sendResetEmail(){
 
 /* ── Email verification state ── */
 /* ── Supabase client ── */
+// SEC-001 (05/12/2026) — Protection contre l'injection de code (XSS) :
+// tout le texte venant de la base (annonces, excursions, profils, avis,
+// messages…) est « neutralisé » à la réception, avant d'être affiché.
+// Les caractères qui permettent de sortir du texte pour écrire du HTML ou
+// du JavaScript sont remplacés par leurs équivalents typographiques, qui
+// s'affichent quasiment pareil :  < > " ' \ `  →  ‹ › ” ’ ∖ ˋ  (et « & » seulement
+// devant une entité HTML comme &#39;). Ainsi, même un gabarit qui insère
+// une valeur sans escHtml() ne peut plus exécuter de code.
+// Concerne les réponses de l'API REST (/rest/v1/) et du profil (/auth/v1/user).
+function neutralizeText(v){
+  return v.replace(/</g,'\u2039').replace(/>/g,'\u203A').replace(/"/g,'\u201D').replace(/'/g,'\u2019')
+          .replace(/\\/g,'\u2216').replace(/`/g,'\u02CB').replace(/&(?=#?[a-z0-9]+;)/gi,'\uFF06');
+}
+function neutralizeDeep(x){
+  if(typeof x === 'string') return neutralizeText(x);
+  if(Array.isArray(x)) return x.map(neutralizeDeep);
+  if(x && typeof x === 'object'){ const o = {}; for(const k in x) o[k] = neutralizeDeep(x[k]); return o; }
+  return x;
+}
+async function safeSupabaseFetch(input, init){
+  const res = await fetch(input, init);
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
+  if(!/\/rest\/v1\/|\/auth\/v1\/user/.test(url)) return res;
+  if(!/json/i.test(res.headers.get('content-type') || '')) return res;
+  const text = await res.text();
+  let body = text;
+  if(text){ try{ body = JSON.stringify(neutralizeDeep(JSON.parse(text))); }catch(e){ body = text; } }
+  const headers = new Headers(res.headers);
+  headers.delete('content-length'); headers.delete('content-encoding');
+  return new Response(body, { status: res.status, statusText: res.statusText, headers });
+}
 const _sb = window.supabase.createClient(
   'https://fxbetakueqkzipsqvtck.supabase.co',
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk'
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk',
+  { global: { fetch: safeSupabaseFetch } }
 );
 
 // SEC-005 (05/12/2026) : l'e-mail et le téléphone de contact des hôtes et
@@ -15663,7 +15695,7 @@ if(_restoredPage && _restoredPage!=='home'){
     loadPublishedExcursions(),
     _sb.auth.getSession().then(async ({ data: { session } }) => {
       if(session?.user && !auth.currentUser){
-        const meta = session.user.user_metadata || {};
+        const meta = neutralizeDeep(session.user.user_metadata || {});
         const appMeta = session.user.app_metadata || {};
         const { data: prof } = await _sb.rpc('get_my_profile').maybeSingle();
         auth.currentUser = {
@@ -15713,7 +15745,7 @@ if(_restoredPage && _restoredPage!=='home'){
 // les vérifications "connectez-vous" qui réapparaissent à tort.
 _sb.auth.getSession().then(async ({ data: { session } }) => {
   if(session?.user && !auth.currentUser){
-    const meta = session.user.user_metadata || {};
+    const meta = neutralizeDeep(session.user.user_metadata || {});
     const appMeta = session.user.app_metadata || {};
     const { data: prof } = await _sb.rpc('get_my_profile').maybeSingle();
     auth.currentUser = {
