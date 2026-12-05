@@ -14021,7 +14021,7 @@ function switchAdminTab(tab){
   if(tab==='overview') buildAdminOverviewLive(content);
   else if(tab==='business') buildAdminBusinessLive(content);
   else if(tab==='acquisition') buildAdminAcquisitionLive(content);
-  else if(tab==='reservations') content.innerHTML = buildAdminReservations(KPIS,upcomingResa,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
+  else if(tab==='reservations') buildAdminReservationsLive(content);
   else if(tab==='hosts') content.innerHTML = buildAdminHosts(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
   else if(tab==='quality') content.innerHTML = buildAdminQuality(KPIS,fmt,fmtPct,trend,kpiCard,secHeader);
   else if(tab==='payments') content.innerHTML = buildAdminPayments(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader);
@@ -15465,64 +15465,168 @@ async function buildAdminAcquisitionLive(content){
     </ul>
   </details>`;
 }
-function buildAdminReservations(KPIS,upcomingResa,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader){
-  const statusColor={confirmée:'#1a7e4f',annulée:'#c00000',terminée:'#6b7280','en attente':'#e6a800'};
-  const statusBg={confirmée:'#e8f9f0',annulée:'#fff0f0',terminée:'#f5f5f5','en attente':'#fff8e0'};
-  const allResa=appState.reservations||[];
-  const confirmed=allResa.filter(r=>r.status==='confirmée');
-  const cancelled=allResa.filter(r=>r.status==='annulée');
+/* ── Onglet Réservations : données réelles (fn_admin_reservations, administrateurs) ──
+   Séjours + excursions. No-show : « non mesuré » (statut inexistant). */
+const ADMIN_RESA_STATUSES = [
+  ['en attente', 'En attente', '#fff8e0', '#a06b00'], ['acceptée', 'Acceptée (à payer)', '#e8f0fb', '#003580'],
+  ['confirmée', 'Confirmée', '#e8f9f0', '#1a7e4f'], ['terminée', 'Terminée', '#f1f3f5', '#6b7280'],
+  ['refusée', 'Refusée', '#fff0f0', '#c00000'], ['expirée', 'Expirée', '#f5f0ff', '#7b61ff'], ['annulée', 'Annulée', '#fff0f0', '#c00000'],
+];
+async function buildAdminReservationsLive(content){
+  const period = appState.adminKpiPeriod || 'month';
+  const statusF = appState.adminResaStatus || null;
+  const [from, to, prevFrom, cmpLbl] = adminKpiRange(period);
+  content.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;">⏳ Calcul des indicateurs de réservation…</div>';
+  const args = { p_from: from.toISOString(), p_to: to.toISOString() };
+  if(prevFrom) args.p_prev_from = prevFrom.toISOString();
+  if(statusF) args.p_status = statusF;
+  const { data, error } = await _sb.rpc('fn_admin_reservations', args);
+  if(error){ content.innerHTML = '<div style="padding:24px;color:#cc0000;">Erreur : '+escHtml(error.message)+'</div>'; return; }
+  const cur = data.current || {}, prev = data.previous || {}, now = data.now || {};
+  const compare = period !== 'all';
+  const N = v => Number(v) || 0;
+  const eur = v => N(v).toLocaleString('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits: 0 });
+  const eur2 = v => N(v).toLocaleString('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits: 2 });
+  const int = v => N(v).toLocaleString('fr-FR');
+  const pct = v => v == null ? '—' : (Math.round(v*1000)/10).toLocaleString('fr-FR') + ' %';
+  const ratio = (a, b) => N(b) > 0 ? N(a) / N(b) : null;
+  const dur = m => { if(m == null) return '—'; m = N(m); if(m < 1) return '< 1 min'; if(m < 60) return Math.round(m) + ' min';
+    if(m < 48*60) return (Math.round(m/6)/10).toLocaleString('fr-FR') + ' h'; return (Math.round(m/144)/10).toLocaleString('fr-FR') + ' j'; };
+  const k = p => ({
+    requests: N(p.requests), acceptance: ratio(p.accepted, p.decided), resp: p.response_minutes == null ? null : N(p.response_minutes),
+    under24: ratio(p.response_under_24h, p.accepted), payAfter: ratio(p.accepted_paid, p.accepted),
+    sold: N(p.stays_sold), value: ratio(p.stays_gmv, p.stays_sold), nights: ratio(p.stays_nights, p.stays_sold),
+    guests: ratio(p.stays_guests, p.stays_sold), lead: p.lead_days == null ? null : N(p.lead_days),
+    cancel: ratio(p.cancel_paid, p.paid_in_period), noReply: ratio(p.expired_no_reply, p.requests),
+  });
+  const C = k(cur), P = k(prev);
+  const delta = (c, p, kind, lowerIsBetter, neutral) => {
+    if(!compare || c == null || p == null) return '';
+    let txt, diff;
+    if(kind === 'rate'){ diff = c - p; txt = (diff >= 0 ? '+' : '') + (Math.round(diff*1000)/10).toLocaleString('fr-FR') + ' pt'; }
+    else { if(!p) return c ? `<span style="color:#6b7280;">nouveau ${cmpLbl}</span>` : `<span style="color:#6b7280;">= ${cmpLbl.replace(/^vs /,'')}</span>`; diff = (c - p) / p; txt = (diff >= 0 ? '+' : '') + Math.round(diff*100) + ' %'; }
+    if(Math.abs(diff) < 1e-9) return `<span style="color:#6b7280;">= ${cmpLbl.replace(/^vs /,'')}</span>`;
+    const good = lowerIsBetter ? diff < 0 : diff > 0;
+    return `<span style="color:${neutral ? '#374151' : good ? '#1a7e4f' : '#c00000'};font-weight:600;">${diff > 0 ? '▲' : '▼'} ${txt}</span> <span style="color:#9ca3af;">${cmpLbl}</span>`;
+  };
+  const card = (label, value, sub, d) => `<div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:16px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#6b7280;margin-bottom:6px;">${label}</div>
+      <div style="font-size:24px;font-weight:800;color:#111827;margin-bottom:4px;">${value}</div>
+      <div style="font-size:12px;color:#6b7280;line-height:1.5;">${sub || ''}</div>
+      ${d ? `<div style="font-size:12px;margin-top:6px;">${d}</div>` : ''}
+    </div>`;
+  const fmtFrom = from.toLocaleDateString('fr-FR'), fmtTo = new Date(to.getTime() - 86400000).toLocaleDateString('fr-FR');
+  const box = 'background:#fff;border:1px solid #e8ecf0;border-radius:12px;padding:18px 20px;';
+  const bars = (rows, color) => { const mx = Math.max(1, ...rows.map(r => N(r[1]))); const tot = rows.reduce((a, r) => a + N(r[1]), 0);
+    return rows.map(([l, v, c]) => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+      <div style="width:130px;font-size:13px;font-weight:600;">${l}</div>
+      <div style="flex:1;background:#f1f5f9;border-radius:20px;height:10px;overflow:hidden;"><div style="width:${N(v)/mx*100}%;height:100%;background:${c || color};border-radius:20px;"></div></div>
+      <div style="width:84px;text-align:right;font-size:13px;font-weight:700;">${int(v)} <span style="font-size:11.5px;color:#9ca3af;">${tot ? pct(N(v)/tot) : ''}</span></div>
+    </div>`).join(''); };
+  const stMap = cur.statuses || {};
+  const stInfo = st => ADMIN_RESA_STATUSES.find(s => s[0] === st) || [st, st, '#f5f5f5', '#6b7280'];
+  const badge = st => { const [, l, bg, c] = stInfo(st); return `<span style="background:${bg};color:${c};font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;white-space:nowrap;">${escHtml(l)}</span>`; };
+  const LB = cur.lead_buckets || {}, NB = cur.nights_buckets || {};
+  const fmtD = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('fr-FR', { day:'2-digit', month:'2-digit', year:'2-digit' }) : '—';
+  const expLbl = { no_host_reply: 'sans réponse de l\'hôte', payment_timeout: 'paiement non fait à temps', checkin_passed: 'date d\'arrivée passée', dates_taken: 'dates prises' };
+  const list = Array.isArray(data.list) ? data.list : [];
+  const th = 'padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;color:#6b7280;white-space:nowrap;';
+  const chip = (key, label, n) => `<button onclick="appState.adminResaStatus=${key ? `'${key}'` : 'null'};buildAdminReservationsLive(document.getElementById('admin-content'))"
+      style="padding:5px 11px;border-radius:20px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ${statusF===key?'#003580':'#d1d5db'};background:${statusF===key?'#003580':'#fff'};color:${statusF===key?'#fff':'#374151'};">${label}${n != null ? ` · ${int(n)}` : ''}</button>`;
 
-  return `${secHeader('📅','KPI Réservations','Performance commerciale','linear-gradient(135deg,#0a5c3e,#1a7e4f)')}
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
-    ${kpiCard('Total réservations',fmt(KPIS.totalBookings),'+18 ce mois',trend(KPIS.totalBookings,0.12),'#1a7e4f',true)}
-    ${kpiCard('Taux d\'occupation',fmtPct(KPIS.occupancyRate),'+4.2pt MoM',trend(KPIS.occupancyRate,0.06),'#0071c2',true)}
-    ${kpiCard('Durée moy. séjour',KPIS.avgStayDuration+' nuits','+0.3 nuit MoM',trend([2.8,3.0,2.9,3.1,3.2,3.0,3.3,3.2],0.05),'#7b61ff',true)}
-    ${kpiCard('Valeur moy. resa',fmtEur(KPIS.avgBookingValue),'+€22 MoM',trend(KPIS.avgBookingValue,0.08),'#003580',true)}
-    ${kpiCard('Lead time',KPIS.leadTime+' jours','Avant check-in',trend([12,14,13,15,14.6,16,14,15],0.08),'#e6a800',true)}
-    ${kpiCard('Taux d\'annulation',fmtPct(KPIS.cancelRate),'-0.4pt (bon signe)',trend(KPIS.cancelRate,0.15),'#c00000',false)}
-    ${kpiCard('Taux de no-show',fmtPct(KPIS.noShowRate),'Stable',trend(KPIS.noShowRate,0.1),'#e6a800',false)}
-    ${kpiCard('Rev. / logement',fmtEur(740),'+€60 MoM',trend(740,0.1),'#0071c2',true)}
+  content.innerHTML = `
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+    <div>
+      <div style="font-size:20px;font-weight:800;color:#111827;">📅 Réservations</div>
+      <div style="font-size:13px;color:#6b7280;">Séjours et excursions · ${fmtFrom === fmtTo ? 'le ' + fmtFrom : 'du ' + fmtFrom + ' au ' + fmtTo}${compare && cmpLbl ? ' · comparé ' + cmpLbl.replace(/^vs /,'à : ') : ''}</div>
+    </div>
+    ${adminPeriodBar(period, 'buildAdminReservationsLive')}
   </div>
 
-  <!-- Toutes les réservations -->
-  <div style="background:#fff;border:1px solid #e8ecf0;border-radius:12px;overflow:hidden;">
-    <div style="padding:16px 20px;border-bottom:1px solid #e8ecf0;display:flex;align-items:center;justify-content:space-between;">
-      <div style="font-size:14px;font-weight:800;">Toutes les réservations (${allResa.length})</div>
-      <div style="display:flex;gap:8px;">
-        <span style="background:#e8f9f0;color:#1a7e4f;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700;">${confirmed.length} confirmées</span>
-        <span style="background:#fff0f0;color:#c00000;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700;">${cancelled.length} annulées</span>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:20px;">
+    ${[['⏳ Demandes en attente', now.pending, now.pending ? 'la plus ancienne : ' + dur(N(now.pending_oldest_hours) * 60) : 'aucune', N(now.pending) ? '#a06b00' : null],
+       ['💳 À payer', now.awaiting_payment, 'acceptées, 24 h pour payer'],
+       ['🛬 Arrivées aujourd\'hui', now.arrivals_today, 'séjours et excursions'],
+       ['📆 Arrivées 7 jours', now.arrivals_7d, int(now.arrivals_30d) + ' sur 30 jours'],
+       ['🏠 Séjours en cours', now.in_progress, int(now.departures_today) + ' départ(s) aujourd\'hui']]
+      .map(([l, v, s, c]) => `<div style="background:#f8fafc;border:1px solid #e8ecf0;border-radius:10px;padding:12px 14px;">
+        <div style="font-size:12px;color:#6b7280;font-weight:600;">${l}</div>
+        <div style="font-size:20px;font-weight:800;color:${c || '#111827'};">${int(v)}</div>
+        <div style="font-size:11px;color:#9ca3af;">${s}</div></div>`).join('')}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:24px;">
+    ${card('Demandes reçues', int(C.requests), `${int(cur.requests_stays)} séjour(s) · ${int(cur.requests_excursions)} excursion(s)`, delta(C.requests, P.requests))}
+    ${card('Taux d\'acceptation', pct(C.acceptance), `${int(cur.accepted)} acceptée(s) · ${int(cur.refused)} refusée(s) · ${int(cur.expired_no_reply)} sans réponse`, delta(C.acceptance, P.acceptance, 'rate'))}
+    ${card('Délai de réponse des hôtes', dur(C.resp), `Médiane jusqu'à l'acceptation · ${pct(C.under24)} en moins de 24 h`, delta(C.resp, P.resp, null, true))}
+    ${card('Paiement après acceptation', pct(C.payAfter), `${int(cur.accepted_paid)} payée(s) sur ${int(cur.accepted)} acceptée(s) · ${int(cur.expired_payment)} expirée(s)`, delta(C.payAfter, P.payAfter, 'rate'))}
+    ${card('Séjours vendus', int(C.sold), 'Payés et non annulés, à la date du paiement', delta(C.sold, P.sold))}
+    ${card('Valeur moyenne d\'un séjour', C.value == null ? '—' : eur(C.value), 'Payé par le voyageur, frais compris', delta(C.value, P.value))}
+    ${card('Durée moyenne', C.nights == null ? '—' : C.nights.toLocaleString('fr-FR', {maximumFractionDigits:1}) + ' nuits', `${int(cur.stays_nights)} nuit(s) vendue(s)`, delta(C.nights, P.nights))}
+    ${card('Voyageurs par séjour', C.guests == null ? '—' : C.guests.toLocaleString('fr-FR', {maximumFractionDigits:1}), 'Moyenne déclarée à la réservation', delta(C.guests, P.guests, null, false, true))}
+    ${card('Anticipation (lead time)', C.lead == null ? '—' : C.lead.toLocaleString('fr-FR', {maximumFractionDigits:1}) + ' j', 'Médiane entre le paiement et l\'arrivée', delta(C.lead, P.lead, null, false, true))}
+    ${card('Taux d\'annulation', pct(C.cancel), `${int(cur.cancel_paid)} annulée(s) après paiement, dont ${int(cur.cancel_paid_host)} par l'hôte · ${eur2(cur.refunds)} remboursés`, delta(C.cancel, P.cancel, 'rate', true))}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:24px;">
+    <div style="${box}">
+      <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:12px;">🚦 Où en sont les demandes de la période</div>
+      ${bars(ADMIN_RESA_STATUSES.map(([st, l, , c]) => [l, stMap[st] || 0, c]), '#0071c2')}
+    </div>
+    <div style="${box}">
+      <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:12px;">⏱️ Anticipation des séjours vendus</div>
+      ${bars([['0 à 7 jours', LB.d0_7], ['8 à 30 jours', LB.d8_30], ['31 à 90 jours', LB.d31_90], ['Plus de 90 jours', LB.d90]], '#0071c2')}
+    </div>
+    <div style="${box}">
+      <div style="font-size:14px;font-weight:800;color:#003580;margin-bottom:12px;">🌙 Durée des séjours vendus</div>
+      ${bars([['1 nuit', NB.n1], ['2 à 3 nuits', NB.n2_3], ['4 à 7 nuits', NB.n4_7], ['8 nuits et plus', NB.n8]], '#7b61ff')}
+    </div>
+  </div>
+
+  <div style="${box}padding:0;overflow:hidden;margin-bottom:16px;">
+    <div style="padding:16px 20px;border-bottom:1px solid #e8ecf0;">
+      <div style="font-size:14px;font-weight:800;margin-bottom:10px;">Demandes de la période ${list.length >= 100 ? '(100 plus récentes)' : '(' + list.length + ')'}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${chip(null, 'Toutes', statusF ? null : cur.requests)}
+        ${ADMIN_RESA_STATUSES.map(([st, l]) => chip(st, l, stMap[st] || 0)).join('')}
       </div>
     </div>
     <div style="overflow-x:auto;">
     <table style="width:100%;border-collapse:collapse;font-size:13px;">
-      <thead><tr style="background:#f8fafc;border-bottom:2px solid #e8ecf0;">
-        ${['Réf.','Voyageur','Hébergement','Arrivée','Départ','Nuits','Total','Comm.','Net hôte','Paiement','Statut'].map(h=>`<th style="padding:10px 14px;text-align:left;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.3px;color:#6b7280;white-space:nowrap;">${h}</th>`).join('')}
+      <thead><tr style="background:#f8fafc;border-bottom:1px solid #e8ecf0;">
+        <th style="${th}text-align:left;">Réf.</th><th style="${th}text-align:left;">Demandée le</th><th style="${th}text-align:left;">Voyageur</th>
+        <th style="${th}text-align:left;">Offre</th><th style="${th}text-align:left;">Dates</th><th style="${th}text-align:right;">Pers.</th>
+        <th style="${th}text-align:right;">Payé voyageur</th><th style="${th}text-align:right;">Revenu</th><th style="${th}text-align:right;">Net hôte</th><th style="${th}text-align:left;">Statut</th>
       </tr></thead>
-      <tbody>
-        ${allResa.length ? allResa.map((r,i)=>{
-          const h=hotels.find(x=>x.id===r.hotelId)||{name:'—',emoji:'🏨'};
-          const comm=r.commission||Math.round((r.total||0)*0.07);
-          const net=r.netToHost||(r.total-comm);
-          return `<tr style="border-bottom:1px solid #f1f5f9;background:${i%2===0?'#fff':'#fafbff'};">
-            <td style="padding:9px 14px;font-family:monospace;font-size:11px;color:#6b7280;">${r.id||'—'}</td>
-            <td style="padding:9px 14px;font-weight:600;">${r.name||'—'}</td>
-            <td style="padding:9px 14px;">${h.emoji} ${h.name}</td>
-            <td style="padding:9px 14px;color:#374151;white-space:nowrap;">${r.checkIn||'—'}</td>
-            <td style="padding:9px 14px;color:#374151;white-space:nowrap;">${r.checkOut||'—'}</td>
-            <td style="padding:9px 14px;text-align:center;font-weight:600;">${r.nights||1}</td>
-            <td style="padding:9px 14px;font-weight:800;">${(r.total||0).toLocaleString('fr-FR')}€</td>
-            <td style="padding:9px 14px;color:#c00000;font-weight:600;">-${comm}€</td>
-            <td style="padding:9px 14px;color:#1a7e4f;font-weight:700;">${net}€</td>
-            <td style="padding:9px 14px;font-size:12px;">${r.paymentMethod||'—'}</td>
-            <td style="padding:9px 14px;"><span style="background:${statusBg[r.status]||'#f5f5f5'};color:${statusColor[r.status]||'#6b7280'};font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;">${(r.status||'—').toUpperCase()}</span></td>
-          </tr>`;
-        }).join('') : `<tr><td colspan="11" style="padding:40px;text-align:center;color:#9ca3af;">Aucune réservation</td></tr>`}
-      </tbody>
+      <tbody>${list.length ? list.map((r, i) => `<tr style="border-bottom:1px solid #f1f5f9;background:${i%2?'#fafbff':'#fff'};">
+        <td style="padding:9px 12px;font-family:monospace;font-size:11.5px;color:#6b7280;">${escHtml(r.reference || '—')}</td>
+        <td style="padding:9px 12px;white-space:nowrap;">${new Date(r.created_at).toLocaleDateString('fr-FR')}</td>
+        <td style="padding:9px 12px;font-weight:600;">${escHtml(r.guest_name || '—')}</td>
+        <td style="padding:9px 12px;">${r.kind === 'excursion' ? '🧭' : '🏠'} ${escHtml(r.item_name || '—')}<div style="font-size:11px;color:#9ca3af;">${escHtml([r.place, r.host_name].filter(Boolean).join(' · '))}</div></td>
+        <td style="padding:9px 12px;white-space:nowrap;">${r.kind === 'excursion' ? fmtD(r.start_date) : `${fmtD(r.start_date)} → ${fmtD(r.end_date)}<div style="font-size:11px;color:#9ca3af;">${int(r.nights)} nuit(s)</div>`}</td>
+        <td style="padding:9px 12px;text-align:right;">${int(r.guests)}</td>
+        <td style="padding:9px 12px;text-align:right;font-weight:700;">${r.gross != null ? eur2(r.gross) : `<span style="color:#9ca3af;font-weight:400;">${eur2(r.total)}</span>`}</td>
+        <td style="padding:9px 12px;text-align:right;color:#003580;font-weight:600;">${r.revenue != null ? eur2(r.revenue) : '—'}</td>
+        <td style="padding:9px 12px;text-align:right;color:#1a7e4f;font-weight:600;">${r.payout != null ? eur2(r.payout) : '—'}</td>
+        <td style="padding:9px 12px;">${badge(r.status)}${r.status === 'expirée' && expLbl[r.expired_reason] ? `<div style="font-size:11px;color:#9ca3af;margin-top:3px;">${expLbl[r.expired_reason]}</div>` : ''}${r.status === 'annulée' ? `<div style="font-size:11px;color:#9ca3af;margin-top:3px;">${r.host_cancel ? 'par l\'hôte' : escHtml(r.cancel_reason || '')}${N(r.refund) ? ' · remb. ' + eur2(r.refund) : ''}</div>` : ''}</td>
+      </tr>`).join('') : '<tr><td colspan="10" style="padding:30px;text-align:center;color:#9ca3af;">Aucune demande</td></tr>'}</tbody>
     </table>
     </div>
-  </div>`;
-}
+  </div>
 
+  <details style="font-size:12.5px;color:#6b7280;line-height:1.6;">
+    <summary style="cursor:pointer;font-weight:600;">Comment sont calculés ces chiffres</summary>
+    <ul style="margin:8px 0 0 18px;padding:0;">
+      <li>Demandes = séjours et excursions demandés sur la période, quel que soit leur statut aujourd'hui.</li>
+      <li>Délai de réponse = médiane entre la demande et son acceptation par l'hôte (l'heure d'un refus n'est pas enregistrée).</li>
+      <li>Paiement après acceptation = demandes acceptées puis payées ÷ demandes acceptées.</li>
+      <li>Séjours vendus, valeur, durée, voyageurs, anticipation = séjours payés et non annulés, comptés à la date du paiement. Anticipation = jours entre le paiement et l'arrivée.</li>
+      <li>Taux d'annulation = réservations annulées après paiement sur la période ÷ réservations payées sur la période. « Par l'hôte » = annulation hôte acceptée par l'admin.</li>
+      <li>Payé voyageur en gris = montant demandé, la réservation n'ayant pas été payée.</li>
+      <li>Non mesuré : no-show (voyageur absent), aucun statut ne l'enregistre aujourd'hui.</li>
+    </ul>
+  </details>`;
+}
 function buildAdminHosts(KPIS,fmtEur,fmt,fmtPct,trend,kpiCard,secHeader){
   return `${secHeader('🏠','KPI Hôtes','Engagement des propriétaires','linear-gradient(135deg,#7c2d12,#ea580c)')}
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:24px;">
