@@ -1839,21 +1839,21 @@ function buildRegisterForm(){
   return `
   ${oauthBlockHTML()}
   <div class="f-row">
-    <div class="f-field"><label>Prénom</label><input type="text" id="rf-first" placeholder="Jean"></div>
-    <div class="f-field"><label>Nom</label><input type="text" id="rf-last" placeholder="Dupont"></div>
+    <div class="f-field"><label>Prénom</label><input type="text" id="rf-first" name="given-name" autocomplete="given-name" placeholder="Jean"></div>
+    <div class="f-field"><label>Nom</label><input type="text" id="rf-last" name="family-name" autocomplete="family-name" placeholder="Dupont"></div>
   </div>
-  <div class="f-field"><label>E-mail</label><input type="email" id="rf-email" placeholder="votre@email.com"></div>
-  <div class="f-field"><label>Téléphone</label><input type="tel" id="rf-phone" inputmode="tel" autocomplete="tel" maxlength="30" placeholder="+216 50 123 456"></div>
+  <div class="f-field"><label>E-mail</label><input type="email" id="rf-email" name="email" autocomplete="email" placeholder="votre@email.com"></div>
+  <div class="f-field"><label>Téléphone</label><input type="tel" id="rf-phone" name="tel" inputmode="tel" autocomplete="tel" maxlength="30" placeholder="+216 50 123 456" oninput="if(/@|[a-zA-Z]{3,}/.test(this.value)){this.value='';this.placeholder='Numéro de téléphone (ex. +216 50 123 456)';}"></div>
   <div class="f-field"><label>Mot de passe</label>
-    <div class="pw-wrap"><input type="password" id="rf-password" placeholder="Min. 8 caractères">
+    <div class="pw-wrap"><input type="password" id="rf-password" name="new-password" autocomplete="new-password" placeholder="Min. 8 caractères">
     <button class="pw-toggle" onclick="togglePw('rf-password',this)">👁️</button></div>
     <div class="str-bar" id="str-bar"></div>
     <div class="str-lbl" id="str-lbl">Entrez un mot de passe</div>
   </div>
-  <div class="f-field"><label>Confirmer</label><input type="password" id="rf-confirm" placeholder="Répétez le mot de passe"></div>
+  <div class="f-field"><label>Confirmer</label><input type="password" id="rf-confirm" name="confirm-password" autocomplete="new-password" placeholder="Répétez le mot de passe"></div>
   <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:14px;">
     <input type="checkbox" id="rf-terms" style="margin-top:3px;width:15px;height:15px;accent-color:var(--blue);flex-shrink:0;">
-    <label for="rf-terms" style="font-size:13px;color:var(--gray-600);cursor:pointer;">J'accepte les <a onclick="closeModal();navigate('cgu')" style="color:var(--blue-l);cursor:pointer;text-decoration:underline;font-weight:600;">Conditions d'utilisation</a></label>
+    <label for="rf-terms" style="font-size:13px;color:var(--gray-600);cursor:pointer;">J'accepte les <a onclick="event.preventDefault();event.stopPropagation();openCGUOverlay()" style="color:var(--blue-l);cursor:pointer;text-decoration:underline;font-weight:600;">Conditions d'utilisation</a></label>
   </div>
   <button class="btn-submit" onclick="handleRegister()">Créer mon compte gratuitement</button>
   <div class="m-footer">Déjà un compte ? <a onclick="modalMode='login';renderModal()">Se connecter</a></div>`;
@@ -16596,6 +16596,35 @@ async function copyIcalUrl(){
 
 
 /* ===================== PAGE CGU ===================== */
+/* CGU affichées par-dessus la fenêtre d'inscription, sans la fermer
+   (le formulaire déjà rempli est conservé). */
+function openCGUOverlay(){
+  closeCGUOverlay();
+  const ov = document.createElement('div');
+  ov.id = 'cgu-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:2600;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px;';
+  const box = document.createElement('div');
+  box.style.cssText = 'background:#fff;border-radius:14px;width:100%;max-width:900px;max-height:100%;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35);';
+  const bar = document.createElement('div');
+  bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #e5e7eb;flex-shrink:0;';
+  bar.innerHTML = '<div style="font-weight:800;color:var(--blue);">Conditions d\'utilisation</div>'
+    + '<button onclick="closeCGUOverlay()" style="background:var(--blue);color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;">Fermer et revenir à l\'inscription</button>';
+  const body = document.createElement('div');
+  body.style.cssText = 'overflow-y:auto;flex:1;';
+  const page = buildCGUPage();
+  page.style.minHeight = '0';
+  body.appendChild(page);
+  box.appendChild(bar); box.appendChild(body); ov.appendChild(box);
+  ov.addEventListener('click', e => { if(e.target === ov) closeCGUOverlay(); });
+  document.addEventListener('keydown', cguOverlayKey, true);
+  document.body.appendChild(ov);
+}
+function cguOverlayKey(e){ if(e.key === 'Escape'){ e.stopPropagation(); closeCGUOverlay(); } }
+function closeCGUOverlay(){
+  const ov = document.getElementById('cgu-overlay'); if(ov) ov.remove();
+  document.removeEventListener('keydown', cguOverlayKey, true);
+}
+
 function buildCGUPage(){
   var d = document.createElement('div');
   d.style.cssText = 'background:#fff;min-height:100vh;';
