@@ -17314,7 +17314,7 @@ async function pwnedPasswordCount(pw){
     return 0;
   }catch(e){ return 0; }
 }
-const PWNED_MSG = n => `Ce mot de passe figure dans des fuites de données connues (vu ${n.toLocaleString('fr-FR')} fois) : les pirates l'essaient en premier. Choisissez-en un autre.`;
+const PWNED_MSG = () => "Ce mot de passe est trop courant et facile à deviner. Pour la sécurité de votre compte, choisissez-en un autre.";
 
 async function submitNewPassword(){
   const pw      = document.getElementById('rp-password')?.value;
