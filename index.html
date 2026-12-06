@@ -2110,14 +2110,21 @@ async function handleRegister(){
   // Supabase Auth ne renvoie pas toujours une erreur pour un email déjà
   // enregistré (comportement volontaire, pour ne pas révéler quels emails
   // existent) — on vérifie donc nous-mêmes avant de tenter l'inscription.
-  const { data: existing } = await _sb.rpc('email_exists', { check_email: email });
-  if(existing){
+  // SEC-006 : une seule vérification, limitée en base à 10 essais par heure et par IP.
+  const { data: chk, error: chkErr } = await _sb.rpc('fn_signup_check', { p_email: email, p_phone: phone });
+  if(chkErr){
+    if(btn){btn.disabled=false;btn.textContent='Créer mon compte gratuitement';}
+    showModalAlert(/TOO_MANY_CHECKS/.test(chkErr.message||'')
+      ? 'Trop de tentatives d\'inscription depuis cette connexion. Réessayez dans une heure.'
+      : 'Vérification impossible pour le moment. Réessayez dans quelques instants.');
+    return;
+  }
+  if(chk && chk.email_taken){
     if(btn){btn.disabled=false;btn.textContent='Créer mon compte gratuitement';}
     showModalAlert('Un compte existe déjà avec cet e-mail. Essayez de vous connecter, ou utilisez "Mot de passe oublié" si besoin.');
     return;
   }
-  const { data: phoneTaken } = await _sb.rpc('phone_exists', { check_phone: phone });
-  if(phoneTaken){
+  if(chk && chk.phone_taken){
     if(btn){btn.disabled=false;btn.textContent='Créer mon compte gratuitement';}
     showModalAlert('Ce numéro de téléphone est déjà utilisé par un autre compte.');
     return;
