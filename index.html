@@ -17444,6 +17444,12 @@ function appendAssistantBubble(role, text){
 // Clé publique « anon » (non secrète, déjà présente dans le site).
 const SUPABASE_ANON_KEY_ALIYA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk';
 const ALIYA_URL = 'https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/mytunigo-assistant';
+// SEC-007 : l'utilisateur connecté est identifié (quota par compte, avis réservé au propriétaire)
+async function aliyaHeaders(){
+  let tok = SUPABASE_ANON_KEY_ALIYA;
+  try{ const { data } = await _sb.auth.getSession(); if(data?.session?.access_token) tok = data.session.access_token; }catch(e){}
+  return { 'Content-Type':'application/json', 'Authorization':'Bearer '+tok, 'apikey': SUPABASE_ANON_KEY_ALIYA };
+}
 
 // « ✨ Avis d'Aliya » : Aliya relit l'annonce EN LIGNE (côté serveur) et
 // propose des améliorations ; la réponse reste dans la conversation pour
@@ -17464,12 +17470,15 @@ async function askAliyaReview(kind, id){
   try{
     const res = await fetch(ALIYA_URL, {
       method:'POST',
-      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+SUPABASE_ANON_KEY_ALIYA },
+      headers: await aliyaHeaders(),
       body: JSON.stringify({ action:'review_listing', kind, id })
     });
     const data = await res.json().catch(()=>({}));
     reply = data?.reply
       || (data?.error==='annonce_introuvable' ? "Je ne trouve pas cette annonce en ligne. Je peux donner mon avis une fois qu'elle a été validée et publiée."
+      : data?.error==='login_required' ? "Connectez-vous à votre compte pour que je puisse analyser votre annonce."
+      : data?.error==='not_owner' ? "Je ne peux donner mon avis que sur vos propres annonces."
+      : data?.error==='rate_limited' ? "Vous avez demandé beaucoup d'avis en peu de temps. Réessayez dans une heure."
       : "Désolée, je n'ai pas pu analyser votre annonce pour le moment. Réessayez dans un instant.");
     if(data?.title) reply = `« ${data.title} »\n\n` + reply;
   } catch(e){
@@ -17499,15 +17508,16 @@ async function sendAssistantMessage(){
   try{
     const res = await fetch(ALIYA_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer '+SUPABASE_ANON_KEY_ALIYA
-      },
+      headers: await aliyaHeaders(),
       body: JSON.stringify({ message: text, history: _mtAssistantHistory })
     });
-    const data = await res.json();
+    const data = await res.json().catch(()=>({}));
     document.getElementById('mt-typing')?.remove();
-    const reply = data?.reply || "Désolé, une erreur est survenue. Réessayez dans un instant.";
+    const reply = data?.reply
+      || (data?.error==='rate_limited'
+          ? (data.logged_in ? "Vous m'avez posé beaucoup de questions en peu de temps. Je serai de nouveau disponible dans une heure. Pour une question urgente, utilisez « Nous contacter »."
+                            : "Vous avez atteint la limite de questions pour l'instant. Connectez-vous pour continuer, ou réessayez dans une heure.")
+          : "Désolé, une erreur est survenue. Réessayez dans un instant.");
     appendAssistantBubble('assistant', reply);
     _mtAssistantHistory.push({role:'assistant', text:reply});
   } catch(e){
