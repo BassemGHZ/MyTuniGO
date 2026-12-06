@@ -3385,10 +3385,15 @@ function longStayBreakdown(h, checkIn, checkOut, rooms){
 function galleryHtml(h){
   if(h.photos && h.photos.length && typeof h.photos[0]==='string' && h.photos[0].startsWith('http')){
     const thumbBgs = ['#fff4e0,#ffe0a0','#e0ffe8,#a0f0b8','#f0e8ff,#d4b0f8','#ffe8e8,#f8c0c0'];
+    const all = h.photos.filter(u => typeof u === 'string' && u.startsWith('http'));
+    window._galleryPhotos = all;
+    const extra = all.length - 5;
     return `
-      <div class="g-main" style="background:linear-gradient(135deg,#e8f4ff,#b3d4f0);overflow:hidden;"><img src="${h.photos[0]}" style="width:100%;height:100%;object-fit:cover;"></div>
-      ${[0,1,2,3].map(i => h.photos[i+1]
-        ? `<div class="g-thumb" style="overflow:hidden;"><img src="${h.photos[i+1]}" style="width:100%;height:100%;object-fit:cover;"></div>`
+      <div class="g-main" onclick="openPhotoViewer(0)" style="background:linear-gradient(135deg,#e8f4ff,#b3d4f0);overflow:hidden;position:relative;cursor:zoom-in;"><img src="${all[0]}" style="width:100%;height:100%;object-fit:cover;">
+        ${all.length > 1 ? `<button onclick="event.stopPropagation();openPhotoViewer(0)" style="position:absolute;right:12px;bottom:12px;background:rgba(255,255,255,.95);border:1px solid #d1d5db;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.15);">📷 Voir les ${all.length} photos</button>` : ''}</div>
+      ${[0,1,2,3].map(i => all[i+1]
+        ? `<div class="g-thumb" onclick="openPhotoViewer(${i+1})" style="overflow:hidden;position:relative;cursor:zoom-in;"><img src="${all[i+1]}" style="width:100%;height:100%;object-fit:cover;">
+            ${i === 3 && extra > 0 ? `<div style="position:absolute;inset:0;background:rgba(0,0,0,.45);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;">+${extra}</div>` : ''}</div>`
         : `<div class="g-thumb" style="background:linear-gradient(135deg,${thumbBgs[i]});display:flex;align-items:center;justify-content:center;font-size:32px;">${h.emoji||'🏠'}</div>`
       ).join('')}
     `;
@@ -3400,6 +3405,54 @@ function galleryHtml(h){
       <div class="g-thumb" style="background:linear-gradient(135deg,#f0e8ff,#d4b0f8);">🛁</div>
       <div class="g-thumb" style="background:linear-gradient(135deg,#ffe8e8,#f8c0c0);">🍽️</div>
   `;
+}
+
+/* Visionneuse plein écran de toutes les photos d'une annonce */
+function openPhotoViewer(idx){
+  const photos = window._galleryPhotos || [];
+  if(!photos.length) return;
+  closePhotoViewer();
+  const ov = document.createElement('div');
+  ov.id = 'photo-viewer';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:3000;display:flex;flex-direction:column;';
+  ov.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;color:#fff;">
+      <div id="pv-count" style="font-size:14px;font-weight:600;"></div>
+      <button onclick="closePhotoViewer()" aria-label="Fermer" style="background:rgba(255,255,255,.15);border:none;color:#fff;font-size:22px;width:40px;height:40px;border-radius:50%;cursor:pointer;">✕</button>
+    </div>
+    <div style="flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-height:0;padding:0 56px;">
+      <button onclick="photoViewerStep(-1)" aria-label="Précédente" style="position:absolute;left:10px;background:rgba(255,255,255,.15);border:none;color:#fff;font-size:26px;width:44px;height:44px;border-radius:50%;cursor:pointer;">‹</button>
+      <img id="pv-img" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;">
+      <button onclick="photoViewerStep(1)" aria-label="Suivante" style="position:absolute;right:10px;background:rgba(255,255,255,.15);border:none;color:#fff;font-size:26px;width:44px;height:44px;border-radius:50%;cursor:pointer;">›</button>
+    </div>
+    <div id="pv-strip" style="display:flex;gap:6px;overflow-x:auto;padding:12px 18px;justify-content:center;"></div>`;
+  ov.addEventListener('click', e => { if(e.target === ov) closePhotoViewer(); });
+  document.body.appendChild(ov);
+  document.addEventListener('keydown', photoViewerKey);
+  let x0 = null;
+  ov.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  ov.addEventListener('touchend', e => { if(x0 === null) return; const dx = e.changedTouches[0].clientX - x0; if(Math.abs(dx) > 40) photoViewerStep(dx < 0 ? 1 : -1); x0 = null; });
+  photoViewerShow(idx || 0);
+}
+function photoViewerShow(i){
+  const photos = window._galleryPhotos || [];
+  if(!photos.length) return;
+  i = (i + photos.length) % photos.length;
+  window._pvIndex = i;
+  const img = document.getElementById('pv-img'), cnt = document.getElementById('pv-count'), strip = document.getElementById('pv-strip');
+  if(img) img.src = photos[i];
+  if(cnt) cnt.textContent = `${i + 1} / ${photos.length}`;
+  if(strip) strip.innerHTML = photos.map((u, k) => `<img src="${u}" onclick="photoViewerShow(${k})" style="width:64px;height:48px;object-fit:cover;border-radius:4px;cursor:pointer;flex-shrink:0;opacity:${k === i ? 1 : .5};outline:${k === i ? '2px solid #fff' : 'none'};">`).join('');
+}
+function photoViewerStep(d){ photoViewerShow((window._pvIndex || 0) + d); }
+function photoViewerKey(e){
+  if(e.key === 'Escape') closePhotoViewer();
+  else if(e.key === 'ArrowRight') photoViewerStep(1);
+  else if(e.key === 'ArrowLeft') photoViewerStep(-1);
+}
+function closePhotoViewer(){
+  const ov = document.getElementById('photo-viewer'); if(ov) ov.remove();
+  document.removeEventListener('keydown', photoViewerKey);
 }
 
 function paginationNumbers(current, total){
