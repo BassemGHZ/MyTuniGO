@@ -6,7 +6,7 @@
 <!-- SEC-008 : politique de sécurité du contenu. Seules ces origines peuvent fournir
      scripts, styles, images et connexions. (frame-ancestors n'est pas lu dans une balise
      meta : la protection contre l'intégration en cadre est faite en JavaScript plus bas.) -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co https://*.tile.openstreetmap.org https://unpkg.com https://*.googleusercontent.com; connect-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co wss://fxbetakueqkzipsqvtck.supabase.co https://nominatim.openstreetmap.org; frame-src https://www.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co https://*.tile.openstreetmap.org https://unpkg.com https://*.googleusercontent.com; connect-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co wss://fxbetakueqkzipsqvtck.supabase.co https://nominatim.openstreetmap.org https://api.pwnedpasswords.com; frame-src https://www.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <script>
   // SEC-008 : refuse d'être affiché dans un cadre d'un autre site (anti-clickjacking)
@@ -2116,6 +2116,7 @@ async function handleRegister(){
   if(!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)){showModalAlert('Le mot de passe doit contenir au moins une lettre et un chiffre.');return;}
   if(pw!==confirm){showModalAlert('Les mots de passe ne correspondent pas.');return;}
   if(!terms){showModalAlert("Acceptez les conditions d'utilisation.");return;}
+  { const n = await pwnedPasswordCount(pw); if(n > 0){ showModalAlert(PWNED_MSG(n)); return; } }
 
   const btn = document.querySelector('.btn-submit');
   if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner-sm"></span> Vérification…';}
@@ -17291,6 +17292,30 @@ function showResetPasswordModal(){
   root.appendChild(overlay);
 }
 
+/* SEC-009 : refuse les mots de passe déjà publiés dans des fuites de données
+   (base HaveIBeenPwned). Seuls les 5 premiers caractères de l'empreinte SHA-1
+   sont envoyés (k-anonymat) : le mot de passe ne quitte jamais le navigateur.
+   En cas d'indisponibilité du service, on laisse passer (pas de blocage). */
+async function pwnedPasswordCount(pw){
+  try{
+    if(!window.crypto?.subtle) return 0;
+    const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(pw));
+    const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,'0')).join('').toUpperCase();
+    const prefix = hex.slice(0,5), suffix = hex.slice(5);
+    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 4000);
+    const res = await fetch('https://api.pwnedpasswords.com/range/' + prefix, { headers: { 'Add-Padding': 'true' }, signal: ctrl.signal });
+    clearTimeout(t);
+    if(!res.ok) return 0;
+    const txt = await res.text();
+    for(const line of txt.split('\n')){
+      const [suf, count] = line.trim().split(':');
+      if(suf === suffix) return parseInt(count, 10) || 0;
+    }
+    return 0;
+  }catch(e){ return 0; }
+}
+const PWNED_MSG = n => `Ce mot de passe figure dans des fuites de données connues (vu ${n.toLocaleString('fr-FR')} fois) : les pirates l'essaient en premier. Choisissez-en un autre.`;
+
 async function submitNewPassword(){
   const pw      = document.getElementById('rp-password')?.value;
   const confirm = document.getElementById('rp-confirm')?.value;
@@ -17312,7 +17337,15 @@ async function submitNewPassword(){
     msgEl.style.background='#fff0f0';msgEl.style.color='var(--red)';msgEl.style.display='block';
     return;
   }
-  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner-sm"></span> Enregistrement…';}
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner-sm"></span> Vérification…';}
+  const pwned = await pwnedPasswordCount(pw);
+  if(pwned > 0){
+    if(btn){btn.disabled=false;btn.textContent='Enregistrer le mot de passe';}
+    msgEl.textContent = PWNED_MSG(pwned);
+    msgEl.style.background='#fff0f0';msgEl.style.color='var(--red)';msgEl.style.display='block';
+    return;
+  }
+  if(btn){btn.innerHTML='<span class="spinner-sm"></span> Enregistrement…';}
 
   const { error } = await _sb.auth.updateUser({ password: pw });
 
