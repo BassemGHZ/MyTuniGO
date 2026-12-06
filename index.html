@@ -13925,6 +13925,7 @@ function buildAdminDashboard(){
         ['hosts','🏠 Hôtes'],
         ['quality','⭐ Qualité'],
         ['payments','💳 Paiements'],
+        ['virements','🏦 Virements'],
         ['risk','⚠️ Risque'],
         ['tech','⚙️ Technique'],
         ['annonces','📋 Annonces'],
@@ -14027,6 +14028,7 @@ function switchAdminTab(tab){
   else if(tab==='payments') buildAdminPaymentsLive(content);
   else if(tab==='risk') buildAdminRiskLive(content);
   else if(tab==='tech') buildAdminTechLive(content);
+  else if(tab==='virements') buildAdminTransfersLive(content);
   else if(tab==='annonces') buildAdminAnnonces(content);
   else if(tab==='excursions') buildAdminExcursions(content);
   else if(tab==='comptes') buildAdminAccountDeletions(content);
@@ -15984,6 +15986,133 @@ async function buildAdminTechLive(content){
     'Appels serveur = appels faits par ces tâches aux fonctions du site (conservés quelques heures par Supabase).',
     'Non mesurés : temps de chargement des pages, disponibilité (uptime), temps de réponse de l\'API, plantages de l\'application mobile (il faudrait un outil de supervision).',
     'Croissance, clients qui reviennent : voir Vue d\'ensemble et Business. Pays actifs : non mesuré (pays des profils non renseigné).'])}`;
+}
+
+/* ── Onglet Virements : versements aux hôtes et prestataires, remboursements
+   aux voyageurs, commissions à récupérer (fn_admin_transfers, administrateurs).
+   Règles : un virement par réservation, à faire 24 h après l'arrivée ;
+   remboursement dès l'annulation. */
+const ADMIN_TRANSFER_OPS = {
+  versement:     ['💸 Versement', '#e8f9f0', '#1a7e4f', 'À l\'hôte / au prestataire'],
+  remboursement: ['↩️ Remboursement', '#fff0f0', '#c00000', 'Au voyageur'],
+  recouvrement:  ['📥 À récupérer', '#fff8e0', '#a06b00', 'Commission due par le prestataire'],
+};
+async function buildAdminTransfersLive(content){
+  const state = appState.adminTrState || 'a_faire';
+  const opF = appState.adminTrOp || null;
+  const data = await adminLoad(content, 'Chargement des virements', 'fn_admin_transfers', { p_state: state, p_op: opF }); if(!data) return;
+  const K = adminKit('all', ''), { N, eur2, int } = K;
+  const S = data.summary || {};
+  const sv = (st, op) => S[st + '_' + op] || { n: 0, amount: 0 };
+  const items = Array.isArray(data.items) ? data.items : [];
+  appState.adminTrItems = items;
+  const fmtD = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('fr-FR', { day:'2-digit', month:'2-digit', year:'2-digit' }) : '—';
+  const fmtDT = d => d ? new Date(d).toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit' }) : '—';
+  const late = d => d && new Date(d) < new Date(Date.now() - 3*86400000);
+  const chip = (key, val, label, n, cur) => `<button onclick="appState.${key}=${val === null ? 'null' : `'${val}'`};buildAdminTransfersLive(document.getElementById('admin-content'))"
+      style="padding:6px 12px;border-radius:20px;font-size:12.5px;font-weight:700;cursor:pointer;border:1px solid ${cur===val?'#003580':'#d1d5db'};background:${cur===val?'#003580':'#fff'};color:${cur===val?'#fff':'#374151'};">${label}${n != null ? ' · ' + int(n) : ''}</button>`;
+  const nState = st => ['versement', 'remboursement', 'recouvrement'].reduce((a, op) => a + N(sv(st, op).n), 0);
+  const ibanCell = r => {
+    if(r.op === 'remboursement') return `<div style="font-size:12px;">Sur le moyen de paiement du voyageur</div>`;
+    if(r.op === 'recouvrement') return `<div style="font-size:12px;">Demander au prestataire</div>`;
+    if(!r.iban) return K.pill('IBAN non renseigné', '#fff0f0', '#c00000');
+    const ib = String(r.iban).replace(/\s+/g, '');
+    return `<div style="font-family:monospace;font-size:12px;white-space:nowrap;">${escHtml(ib.replace(/(.{4})/g, '$1 ').trim())}
+        <button onclick="navigator.clipboard&&navigator.clipboard.writeText('${escHtml(ib).replace(/'/g, '')}');this.textContent='✓'" title="Copier l'IBAN"
+          style="margin-left:4px;padding:1px 6px;border:1px solid #d1d5db;border-radius:5px;background:#fff;cursor:pointer;font-size:11px;">📋</button></div>
+      <div style="font-size:11px;color:#9ca3af;">${escHtml([r.holder_name, r.bank_name, r.bic].filter(Boolean).join(' · '))}</div>`;
+  };
+  const rows = items.map((r, i) => {
+    const [lbl, bg, c, who] = ADMIN_TRANSFER_OPS[r.op] || [r.op, '#f1f3f5', '#6b7280', ''];
+    const dates = r.booking_kind === 'excursion' ? fmtD(r.start_date) : `${fmtD(r.start_date)} → ${fmtD(r.end_date)}`;
+    return `<tr style="border-bottom:1px solid #f1f5f9;background:${i%2?'#fafbff':'#fff'};">
+      <td style="padding:9px 10px;">${r.state !== 'fait' ? `<input type="checkbox" class="tr-chk" data-i="${i}" onchange="adminTrCount()" style="width:16px;height:16px;cursor:pointer;">` : ''}</td>
+      <td style="padding:9px 10px;"><span style="background:${bg};color:${c};font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap;">${lbl}</span>
+        <div style="font-size:11px;color:#9ca3af;margin-top:3px;">${who}</div></td>
+      <td style="padding:9px 10px;"><b>${escHtml(r.beneficiary || '—')}</b><div style="font-size:11px;color:#9ca3af;">${escHtml([r.email, r.phone].filter(Boolean).join(' · '))}</div></td>
+      <td style="padding:9px 10px;">${ibanCell(r)}</td>
+      <td style="padding:9px 10px;">${r.booking_kind === 'excursion' ? '🧭' : '🏠'} ${escHtml(r.item_name || '—')}
+        <div style="font-size:11px;color:#9ca3af;"><span style="font-family:monospace;">${escHtml(r.reference || '')}</span> · ${dates} · ${escHtml(r.booking_status || '')}</div></td>
+      <td style="padding:9px 10px;white-space:nowrap;${r.state === 'a_faire' && late(r.due_at) ? 'color:#c00000;font-weight:700;' : ''}">${fmtDT(r.due_at)}${r.state === 'a_faire' && late(r.due_at) ? '<div style="font-size:11px;">en retard</div>' : ''}</td>
+      <td style="padding:9px 10px;text-align:right;"><div style="font-size:14px;font-weight:800;color:${c};white-space:nowrap;">${eur2(r.amount)}</div>
+        <div style="font-size:11px;color:#9ca3af;">${escHtml(r.basis || '')}</div></td>
+      <td style="padding:9px 10px;">${r.state === 'fait'
+        ? `<div style="font-size:12px;color:#1a7e4f;font-weight:700;white-space:nowrap;">✅ ${fmtDT(r.done_at)}</div>
+           ${r.bank_ref ? `<div style="font-size:11px;color:#6b7280;">Réf. ${escHtml(r.bank_ref)}</div>` : ''}${r.note ? `<div style="font-size:11px;color:#9ca3af;">${escHtml(r.note)}</div>` : ''}
+           <button onclick="adminTrUndo('${r.transfer_id}')" style="margin-top:4px;padding:3px 9px;border:1px solid #d1d5db;border-radius:6px;background:#fff;font-size:11px;cursor:pointer;">Annuler</button>`
+        : `<button onclick="adminTrMark([${i}])" style="padding:6px 11px;border:none;border-radius:7px;background:#1a7e4f;color:#fff;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">Marquer fait</button>`}</td>
+    </tr>`;
+  }).join('');
+  const th = 'padding:9px 10px;font-size:11px;font-weight:700;text-transform:uppercase;color:#6b7280;white-space:nowrap;text-align:left;';
+  content.innerHTML = `
+  ${K.header('🏦', 'Virements et remboursements', 'Un virement par réservation, à faire 24 h après l\'arrivée · remboursements dès l\'annulation')}
+  <div style="background:#fff8e0;border:1px solid #f5d27a;border-radius:10px;padding:10px 14px;font-size:12.5px;color:#7a5200;margin-bottom:16px;">
+    Paiement en <b>mode test</b> : les virements se font à la main depuis ta banque. Une fois fait, marque-le ici avec la référence du virement.</div>
+  ${K.tiles([
+    K.tile('Versements à faire', eur2(sv('a_faire', 'versement').amount), `${int(sv('a_faire', 'versement').n)} réservation(s)`, N(sv('a_faire', 'versement').n) ? '#1a7e4f' : null),
+    K.tile('Remboursements à faire', eur2(sv('a_faire', 'remboursement').amount), `${int(sv('a_faire', 'remboursement').n)} voyageur(s)`, N(sv('a_faire', 'remboursement').n) ? '#c00000' : null),
+    K.tile('Commissions à récupérer', eur2(sv('a_faire', 'recouvrement').amount), `${int(sv('a_faire', 'recouvrement').n)} excursion(s) payée(s) sur place`, N(sv('a_faire', 'recouvrement').n) ? '#a06b00' : null),
+    K.tile('Versements dans 7 jours', eur2((data.due_7d || {}).amount), `${int((data.due_7d || {}).n)} réservation(s) à venir`),
+    K.tile('Faits ce mois-ci', eur2((data.done_month || {}).amount), `${int((data.done_month || {}).n)} opération(s)`)])}
+  <div style="${K.box}padding:0;overflow:hidden;">
+    <div style="padding:14px 18px;border-bottom:1px solid #e8ecf0;display:flex;flex-direction:column;gap:10px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${chip('adminTrState', 'a_faire', '⏰ À faire', nState('a_faire'), state)}
+        ${chip('adminTrState', 'a_venir', '📆 À venir', nState('a_venir'), state)}
+        ${chip('adminTrState', 'fait', '✅ Faits', nState('fait'), state)}
+        <span style="width:1px;background:#e8ecf0;margin:0 4px;"></span>
+        ${chip('adminTrOp', null, 'Tous', null, opF)}
+        ${chip('adminTrOp', 'versement', '💸 Versements', null, opF)}
+        ${chip('adminTrOp', 'remboursement', '↩️ Remboursements', null, opF)}
+        ${chip('adminTrOp', 'recouvrement', '📥 À récupérer', null, opF)}
+      </div>
+      ${state !== 'fait' && items.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f8fafc;border:1px solid #e8ecf0;border-radius:10px;padding:8px 10px;">
+        <label style="font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" onchange="document.querySelectorAll('.tr-chk').forEach(c=>c.checked=this.checked);adminTrCount()" style="width:16px;height:16px;"> Tout sélectionner</label>
+        <input id="tr-ref" placeholder="Référence du virement (facultatif)" maxlength="120" style="flex:1;min-width:180px;padding:7px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:12.5px;">
+        <input id="tr-note" placeholder="Note (facultatif)" maxlength="300" style="flex:1;min-width:160px;padding:7px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:12.5px;">
+        <button id="tr-bulk" onclick="adminTrMark(null)" disabled style="padding:7px 13px;border:none;border-radius:7px;background:#9ca3af;color:#fff;font-size:12.5px;font-weight:700;cursor:pointer;">Marquer la sélection comme faite</button>
+        <span id="tr-msg" style="font-size:12px;color:#6b7280;"></span>
+      </div>` : ''}
+    </div>
+    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr style="background:#f8fafc;border-bottom:1px solid #e8ecf0;">
+        <th style="${th}"></th><th style="${th}">Type</th><th style="${th}">Bénéficiaire</th><th style="${th}">Où virer</th><th style="${th}">Réservation</th>
+        <th style="${th}">Échéance</th><th style="${th}text-align:right;">Montant</th><th style="${th}">Statut</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="8" style="padding:30px;text-align:center;color:#9ca3af;">${state === 'a_faire' ? '✅ Rien à faire' : 'Aucune opération'}</td></tr>`}</tbody>
+    </table></div>
+    ${items.length >= 300 ? '<div style="padding:10px 18px;font-size:12px;color:#9ca3af;">300 premières opérations affichées.</div>' : ''}
+  </div>
+  ${K.defs([
+    'Versement : net hôte enregistré au paiement (frais voyageur, commission et pénalités déjà déduits), un virement par réservation, à faire 24 h après l\'arrivée (lendemain 15 h, heure de Tunis).',
+    'Annulation par le voyageur avec remboursement partiel ou nul : l\'hôte reçoit sa part de l\'argent gardé, au prorata (net hôte × montant gardé ÷ montant payé).',
+    'Annulation par l\'hôte : remboursement intégral du voyageur, aucun versement ; la pénalité est retenue sur son prochain séjour.',
+    'Excursion payée sur place : le prestataire a déjà encaissé le montant ; on lui vire la différence, ou s\'il a tout encaissé, il doit la commission à MyTunigo (« À récupérer »).',
+    'Remboursement : montant calculé à l\'annulation selon la politique de l\'annonce, à rendre au voyageur dès l\'annulation.',
+    '« Marquer fait » enregistre la date, la référence et la note. « Annuler » retire ce marquage en cas d\'erreur.'])}`;
+}
+function adminTrCount(){
+  const n = document.querySelectorAll('.tr-chk:checked').length, b = document.getElementById('tr-bulk');
+  if(!b) return;
+  b.disabled = !n; b.style.background = n ? '#1a7e4f' : '#9ca3af';
+  b.textContent = n ? `Marquer ${n} opération(s) comme faite(s)` : 'Marquer la sélection comme faite';
+}
+async function adminTrMark(idx){
+  const items = appState.adminTrItems || [];
+  const sel = idx || Array.from(document.querySelectorAll('.tr-chk:checked')).map(c => +c.dataset.i);
+  if(!sel.length) return;
+  const payload = sel.map(i => items[i]).filter(Boolean).map(r => ({ op: r.op, booking_kind: r.booking_kind, booking_id: r.booking_id }));
+  const ref = (document.getElementById('tr-ref') || {}).value || null, note = (document.getElementById('tr-note') || {}).value || null;
+  const msg = document.getElementById('tr-msg'); if(msg) msg.textContent = 'Enregistrement…';
+  const { data, error } = await _sb.rpc('fn_admin_transfer_mark', { p_items: payload, p_bank_ref: ref, p_note: note });
+  if(error){ if(msg) msg.textContent = 'Erreur : ' + error.message; else showToast && showToast('Erreur : ' + error.message); return; }
+  if(typeof showToast === 'function') showToast(`✅ ${data} opération(s) marquée(s) comme faite(s)`);
+  buildAdminTransfersLive(document.getElementById('admin-content'));
+}
+async function adminTrUndo(id){
+  const { error } = await _sb.rpc('fn_admin_transfer_undo', { p_id: id });
+  if(error){ if(typeof showToast === 'function') showToast('Erreur : ' + error.message); return; }
+  if(typeof showToast === 'function') showToast('Marquage annulé');
+  buildAdminTransfersLive(document.getElementById('admin-content'));
 }
 
 /* ===================== MOBILE NAV ===================== */
