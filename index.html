@@ -16034,6 +16034,9 @@ async function buildAdminTransfersLive(content){
       <td style="padding:9px 10px;">${r.booking_kind === 'excursion' ? '🧭' : '🏠'} ${escHtml(r.item_name || '—')}
         <div style="font-size:11px;color:#9ca3af;"><span style="font-family:monospace;">${escHtml(r.reference || '')}</span> · ${dates} · ${escHtml(r.booking_status || '')}</div></td>
       <td style="padding:9px 10px;white-space:nowrap;${r.state === 'a_faire' && late(r.due_at) ? 'color:#c00000;font-weight:700;' : ''}">${fmtDT(r.due_at)}${r.state === 'a_faire' && late(r.due_at) ? '<div style="font-size:11px;">en retard</div>' : ''}</td>
+      <td style="padding:9px 10px;text-align:right;white-space:nowrap;font-weight:600;">${eur2(r.gross_total)}${N(r.refunded) ? `<div style="font-size:11px;color:#c00000;font-weight:400;">dont ${eur2(r.refunded)} remboursés</div>` : ''}</td>
+      <td style="padding:9px 10px;text-align:right;white-space:nowrap;color:#003580;font-weight:600;">${eur2(r.mtg_share)}</td>
+      <td style="padding:9px 10px;text-align:right;white-space:nowrap;color:#1a7e4f;font-weight:600;">${eur2(r.host_share)}${N(r.on_site) ? `<div style="font-size:11px;color:#9ca3af;font-weight:400;">${eur2(r.on_site)} encaissés sur place</div>` : ''}</td>
       <td style="padding:9px 10px;text-align:right;"><div style="font-size:14px;font-weight:800;color:${c};white-space:nowrap;">${eur2(r.amount)}</div>
         <div style="font-size:11px;color:#9ca3af;">${escHtml(r.basis || '')}</div></td>
       <td style="padding:9px 10px;">${r.state === 'fait'
@@ -16054,6 +16057,25 @@ async function buildAdminTransfersLive(content){
     K.tile('Commissions à récupérer', eur2(sv('a_faire', 'recouvrement').amount), `${int(sv('a_faire', 'recouvrement').n)} excursion(s) payée(s) sur place`, N(sv('a_faire', 'recouvrement').n) ? '#a06b00' : null),
     K.tile('Versements dans 7 jours', eur2((data.due_7d || {}).amount), `${int((data.due_7d || {}).n)} réservation(s) à venir`),
     K.tile('Faits ce mois-ci', eur2((data.done_month || {}).amount), `${int((data.done_month || {}).n)} opération(s)`)])}
+  ${(() => { const sp = data.split || {}, mv = data.to_move || {};
+    const g = N(sp.gross), parts = [['Part MyTunigo', N(sp.mtg), '#003580'], ['Part hôtes et prestataires', N(sp.host), '#1a7e4f'], ['Remboursé aux voyageurs', N(sp.refunded), '#c00000']];
+    const stLbl = { a_faire: 'à faire', a_venir: 'à venir', fait: 'faites' }[state] || '';
+    return `<div style="${K.box}margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;">
+        <div style="font-size:14px;font-weight:800;color:#003580;">💶 Répartition des opérations ${stLbl}${opF ? ' · ' + (ADMIN_TRANSFER_OPS[opF] || [''])[0].replace(/^\S+\s/, '').toLowerCase() + 's' : ''}</div>
+        <div style="font-size:12px;color:#6b7280;">${int(sp.bookings)} réservation(s)</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:12px 0 10px;">
+        <div><div style="font-size:12px;color:#6b7280;">Montant global payé</div><div style="font-size:22px;font-weight:800;">${eur2(g)}</div></div>
+        ${parts.map(([l, v, c]) => `<div><div style="font-size:12px;color:#6b7280;">${l}</div><div style="font-size:22px;font-weight:800;color:${c};">${eur2(v)} <span style="font-size:12px;color:#9ca3af;font-weight:600;">${g ? (Math.round(v / g * 1000) / 10).toLocaleString('fr-FR') + ' %' : ''}</span></div></div>`).join('')}
+      </div>
+      <div style="display:flex;height:12px;border-radius:6px;overflow:hidden;background:#f1f5f9;">${parts.filter(x => x[1] > 0).map(([l, v, c]) => `<div title="${l} : ${eur2(v)}" style="width:${g ? v / g * 100 : 0}%;background:${c};"></div>`).join('')}</div>
+      <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;color:#374151;margin-top:10px;">
+        <div>💸 À virer aux hôtes : <b>${eur2(mv.versement)}</b></div>
+        <div>↩️ À rembourser : <b>${eur2(mv.remboursement)}</b></div>
+        <div>📥 À récupérer : <b>${eur2(mv.recouvrement)}</b></div>
+      </div>
+    </div>`; })()}
   <div style="${K.box}padding:0;overflow:hidden;">
     <div style="padding:14px 18px;border-bottom:1px solid #e8ecf0;display:flex;flex-direction:column;gap:10px;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -16077,8 +16099,9 @@ async function buildAdminTransfersLive(content){
     <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="background:#f8fafc;border-bottom:1px solid #e8ecf0;">
         <th style="${th}"></th><th style="${th}">Type</th><th style="${th}">Bénéficiaire</th><th style="${th}">Où virer</th><th style="${th}">Réservation</th>
-        <th style="${th}">Échéance</th><th style="${th}text-align:right;">Montant</th><th style="${th}">Statut</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="8" style="padding:30px;text-align:center;color:#9ca3af;">${state === 'a_faire' ? '✅ Rien à faire' : 'Aucune opération'}</td></tr>`}</tbody>
+        <th style="${th}">Échéance</th><th style="${th}text-align:right;">Montant global</th><th style="${th}text-align:right;">Part MTG</th><th style="${th}text-align:right;">Part hôte</th>
+        <th style="${th}text-align:right;">À virer</th><th style="${th}">Statut</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="11" style="padding:30px;text-align:center;color:#9ca3af;">${state === 'a_faire' ? '✅ Rien à faire' : 'Aucune opération'}</td></tr>`}</tbody>
     </table></div>
     ${items.length >= 300 ? '<div style="padding:10px 18px;font-size:12px;color:#9ca3af;">300 premières opérations affichées.</div>' : ''}
   </div>
@@ -16088,6 +16111,7 @@ async function buildAdminTransfersLive(content){
     'Annulation par l\'hôte : remboursement intégral du voyageur, aucun versement ; la pénalité est retenue sur son prochain séjour.',
     'Excursion payée sur place : le prestataire a déjà encaissé le montant ; on lui vire la différence, ou s\'il a tout encaissé, il doit la commission à MyTunigo (« À récupérer »).',
     'Remboursement : montant calculé à l\'annulation selon la politique de l\'annonce, à rendre au voyageur dès l\'annulation.',
+    'Répartition : montant global payé par le voyageur = part MyTunigo (frais de service + commission + pénalités retenues) + part hôte + montant remboursé. Une réservation qui a un remboursement et un versement n\'est comptée qu\'une fois.',
     '« Marquer fait » enregistre la date, la référence et la note. « Annuler » retire ce marquage en cas d\'erreur.'])}`;
 }
 function adminTrCount(){
