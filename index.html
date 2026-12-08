@@ -1396,6 +1396,12 @@ function navigate(page, extra){
 
   if(extra) Object.assign(appState, extra);
   if(page !== 'annonce') appState.annoncePage = 0;
+  // Mes voyages : en arrivant depuis une autre page, on repart sur « Toutes »
+  // (sinon un ancien filtre, ex. « Annulée » ou « À payer », masquait la liste
+  // jusqu'au rechargement de la page).
+  if(page === 'reservations' && prevPage !== 'reservations' && !(extra && 'resaFilter' in extra)){
+    appState.resaFilter = 'toutes';
+  }
   appState.page = page;
   if(page === 'home'){
     // La page d'accueil repart toujours d'une recherche vierge, pour éviter
