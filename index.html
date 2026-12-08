@@ -15189,7 +15189,7 @@ async function buildAdminOverviewLive(content){
           <td style="padding:10px 12px;text-align:right;font-weight:700;">${eur2(r.gross)}</td>
           <td style="padding:10px 12px;text-align:right;color:#003580;font-weight:600;">${eur2(N(r.guest_fee)+N(r.commission))}${r.plan==='fondateur' || N(r.commission)===0 ? '<div style="font-size:10.5px;color:#9ca3af;font-weight:400;">0 % hôte</div>' : ''}</td>
           <td style="padding:10px 12px;text-align:right;color:#1a7e4f;font-weight:700;">${eur2(r.payout)}${N(r.penalty_deducted) ? `<div style="font-size:10.5px;color:#c05600;font-weight:400;">dont pénalité −${eur2(r.penalty_deducted)}</div>` : ''}</td>
-          <td style="padding:10px 12px;">${stBadge(r.status)}</td>
+          <td style="padding:10px 12px;">${stBadge(r.status)}${N(r.refund_amount) ? `<div style="font-size:10.5px;color:#c00000;margin-top:3px;white-space:nowrap;">remboursé ${eur2(r.refund_amount)}</div>` : ''}</td>
         </tr>`).join('') : '<tr><td colspan="9" style="padding:30px;text-align:center;color:#9ca3af;">Aucun séjour payé</td></tr>'}
       </tbody>
     </table>
