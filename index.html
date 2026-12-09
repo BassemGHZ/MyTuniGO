@@ -6,7 +6,7 @@
 <!-- SEC-008 : politique de sécurité du contenu. Seules ces origines peuvent fournir
      scripts, styles, images et connexions. (frame-ancestors n'est pas lu dans une balise
      meta : la protection contre l'intégration en cadre est faite en JavaScript plus bas.) -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co https://*.tile.openstreetmap.org https://unpkg.com https://*.googleusercontent.com; connect-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co wss://fxbetakueqkzipsqvtck.supabase.co https://nominatim.openstreetmap.org https://api.pwnedpasswords.com; frame-src https://www.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co https://RECETTE_REF.supabase.co https://*.tile.openstreetmap.org https://unpkg.com https://*.googleusercontent.com; connect-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co wss://fxbetakueqkzipsqvtck.supabase.co https://RECETTE_REF.supabase.co wss://RECETTE_REF.supabase.co https://nominatim.openstreetmap.org https://api.pwnedpasswords.com; frame-src https://www.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <script>
   // SEC-008 : refuse d'être affiché dans un cadre d'un autre site (anti-clickjacking)
@@ -2022,7 +2022,7 @@ async function sendResetEmail(){
   if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner-sm"></span> Envoi…';}
 
   const { error } = await _sb.auth.resetPasswordForEmail(email, {
-    redirectTo: 'https://mytunigo.com'
+    redirectTo: location.origin
   });
 
   if(btn){btn.disabled=false;btn.textContent='Envoyer le lien';}
@@ -2069,9 +2069,32 @@ async function safeSupabaseFetch(input, init){
   headers.delete('content-length'); headers.delete('content-encoding');
   return new Response(body, { status: res.status, statusText: res.statusText, headers });
 }
+// ── Environnements (09/12/2026) ─────────────────────────────────────────
+// Même code partout : le site choisit sa base selon l'adresse où il tourne.
+//   prod    : mytunigo.com (GitHub Pages, branche main)
+//   recette : recette.mytunigo.com ou *.pages.dev (Cloudflare Pages, branche recette)
+// Les clés « anon » sont publiques par nature (protégées par les règles RLS).
+const MTG_ENVS = {
+  prod:    { url: 'https://fxbetakueqkzipsqvtck.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk' },
+  recette: { url: 'https://RECETTE_REF.supabase.co', key: 'RECETTE_ANON_KEY' }
+};
+const MTG_ENV = (/^recette\.mytunigo\.com$/.test(location.hostname) || /\.pages\.dev$/.test(location.hostname)) ? 'recette' : 'prod';
+const SB_URL = MTG_ENVS[MTG_ENV].url;
+const SB_KEY = MTG_ENVS[MTG_ENV].key;
+const SB_FN = SB_URL + '/functions/v1/';
+if (MTG_ENV === 'recette') {
+  // Bandeau permanent : impossible de confondre la recette avec le vrai site.
+  document.title = '[RECETTE] ' + document.title;
+  document.addEventListener('DOMContentLoaded', () => {
+    const b = document.createElement('div');
+    b.textContent = 'RECETTE — données de test, paiements en mode test';
+    b.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#d6336c;color:#fff;font:700 12px/1.9 system-ui,sans-serif;text-align:center;pointer-events:none;';
+    document.body.appendChild(b);
+  });
+}
 const _sb = window.supabase.createClient(
-  'https://fxbetakueqkzipsqvtck.supabase.co',
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk',
+  SB_URL,
+  SB_KEY,
   { global: { fetch: safeSupabaseFetch } }
 );
 
@@ -4461,8 +4484,8 @@ function selectPayMode(mode){
    Les délais sont posés côté base (trigger), le passage en 'confirmée' et
    les expirations passent par l'Edge Function "reservation-flow" (service
    role) : le navigateur ne peut pas confirmer une réservation lui-même. */
-const RESA_FLOW_URL = 'https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/reservation-flow';
-const SB_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk';
+const RESA_FLOW_URL = SB_FN+'reservation-flow';
+const SB_ANON_KEY = SB_KEY;
 
 // notify-booking : e-mails de refus et d'annulation. Exige la session de
 // l'utilisateur (hôte pour un refus, voyageur pour une annulation).
@@ -4489,7 +4512,7 @@ async function ensureLiveSession(msg){
 async function callNotifyExcursion(type, bookingId, extra){
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const res = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-excursion-booking', {
+    const res = await fetch(SB_FN+'notify-excursion-booking', {
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||SB_ANON_KEY) },
       body: JSON.stringify({ type, booking_id: bookingId, ...(extra||{}) })
@@ -4502,7 +4525,7 @@ async function callNotifyExcursion(type, bookingId, extra){
 // Abonnement Web Push de l'appareil. Les notifications sont déclenchées en
 // base (triggers -> push_queue -> Edge Function send-push) ; le site se
 // contente d'enregistrer l'appareil du compte connecté.
-const PUSH_FN_URL = 'https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/send-push';
+const PUSH_FN_URL = SB_FN+'send-push';
 function pushIsIOS(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }
 function pushIsStandalone(){ return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone===true; }
 function pushSupported(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
@@ -4680,7 +4703,7 @@ function renderPushUI(){
 async function callNotifyAdmin(action, kind, id, extra){
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const res = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-admin', {
+    const res = await fetch(SB_FN+'notify-admin', {
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||SB_ANON_KEY) },
       body: JSON.stringify({ action, kind, id, ...(extra||{}) })
@@ -4691,7 +4714,7 @@ async function callNotifyAdmin(action, kind, id, extra){
 
 async function callNotifyBooking(payload){
   const { data: { session } } = await _sb.auth.getSession();
-  const res = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-booking', {
+  const res = await fetch(SB_FN+'notify-booking', {
     method:'POST',
     headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||SB_ANON_KEY) },
     body: JSON.stringify(payload)
@@ -5054,7 +5077,7 @@ function submitBooking(hId,total){
 let _excPayTimer = null;
 async function callExcursionPayment(bookingId){
   const { data: { session } } = await _sb.auth.getSession();
-  const res = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-excursion-booking', {
+  const res = await fetch(SB_FN+'notify-excursion-booking', {
     method:'POST',
     headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||SB_ANON_KEY) },
     body: JSON.stringify({ type:'confirm_payment', booking_id: bookingId, method:'card' })
@@ -7333,7 +7356,7 @@ async function requestAnnonceDeletion(id){
 async function sendDeletionRequestEmail(itemType, itemName, itemId){
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-deletion-request', {
+    const resp = await fetch(SB_FN+'notify-deletion-request', {
       method: 'POST',
       headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||SB_ANON_KEY) },
       body: JSON.stringify({ item_type: itemType, item_id: itemId })
@@ -10025,7 +10048,7 @@ async function saveReview(targetId, kind){
   // l'identifiant de l'annonce : notify-review relit l'avis et l'hôte en base.
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-review', {
+    const resp = await fetch(SB_FN+'notify-review', {
       method: 'POST',
       headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||SB_ANON_KEY) },
       body: JSON.stringify(isExc ? { type: 'new_review', excursion_id: targetId } : { type: 'new_review', annonce_id: annonceId })
@@ -11519,7 +11542,7 @@ async function sendMessage(convId){
   // destinataire, son adresse et le texte à partir de l'identifiant du message.
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const res = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-message', {
+    const res = await fetch(SB_FN+'notify-message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer '+(session?.access_token||SB_ANON_KEY) },
       body: JSON.stringify({ message_id: insertedMsg.id })
@@ -11800,7 +11823,7 @@ async function submitHostCancel(reqId){
   if(btn){ btn.disabled = true; btn.textContent = 'Envoi…'; }
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/host-cancellation', {
+    const resp = await fetch(SB_FN+'host-cancellation', {
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
       body: JSON.stringify({ action:'request', reservation_id: reqId, reason, details })
@@ -11951,7 +11974,7 @@ async function saveGuestReview(reqId){
   // l'identifiant de la réservation : notify-review relit tout en base.
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/notify-review', {
+    const resp = await fetch(SB_FN+'notify-review', {
       method: 'POST',
       headers: { 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||SB_ANON_KEY) },
       body: JSON.stringify({ type: 'guest_review', reservation_id: req.id })
@@ -14185,7 +14208,7 @@ async function adminDecideHostCancel(id, accept){
   showToast('⏳ Traitement…','var(--blue)');
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/host-cancellation', {
+    const resp = await fetch(SB_FN+'host-cancellation', {
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
       body: JSON.stringify({ action:'decide', request_id: id, accept, note, apply_penalty: applyPenalty })
@@ -14257,7 +14280,7 @@ async function adminFinalizeAccountDeletion(id){
   showToast('⏳ Suppression en cours…','var(--blue)');
   try{
     const { data: { session } } = await _sb.auth.getSession();
-    const resp = await fetch('https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/delete-account', {
+    const resp = await fetch(SB_FN+'delete-account', {
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
       body: JSON.stringify({ request_id: id })
@@ -16455,8 +16478,8 @@ const ICAL_PLATFORMS = [
   { key:'vrbo',    label:'Vrbo',        help:'Vrbo : Calendrier › Importer et exporter › Exporter le calendrier' },
   { key:'autre',   label:'Autre',       help:'Tout calendrier iCal (lien en .ics ou webcal://)' }
 ];
-const ICAL_EXPORT_BASE = 'https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/ical-export/';
-const ICAL_IMPORT_FN = 'https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/ical-import';
+const ICAL_EXPORT_BASE = SB_FN+'ical-export/';
+const ICAL_IMPORT_FN = SB_FN+'ical-import';
 let _icalImports = [];          // lignes calendar_imports de l'annonce affichée
 let _icalImportsFor = null;     // annonce correspondante
 let _icalExportUrl = '';
@@ -17495,8 +17518,8 @@ function appendAssistantBubble(role, text){
 }
 
 // Clé publique « anon » (non secrète, déjà présente dans le site).
-const SUPABASE_ANON_KEY_ALIYA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk';
-const ALIYA_URL = 'https://fxbetakueqkzipsqvtck.supabase.co/functions/v1/mytunigo-assistant';
+const SUPABASE_ANON_KEY_ALIYA = SB_KEY;
+const ALIYA_URL = SB_FN+'mytunigo-assistant';
 // SEC-007 : l'utilisateur connecté est identifié (quota par compte, avis réservé au propriétaire)
 async function aliyaHeaders(){
   let tok = SUPABASE_ANON_KEY_ALIYA;
