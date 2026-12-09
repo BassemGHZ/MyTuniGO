@@ -2072,7 +2072,7 @@ async function safeSupabaseFetch(input, init){
 // ── Environnements (09/12/2026) ─────────────────────────────────────────
 // Même code partout : le site choisit sa base selon l'adresse où il tourne.
 //   prod    : mytunigo.com (GitHub Pages, branche main)
-//   recette : recette.mytunigo.com ou *.pages.dev (Cloudflare Pages, branche recette)
+//   recette : recette.mytunigo.com (GitHub Pages, dépôt BassemGHZ/mytunigo-recette)
 // Les clés « anon » sont publiques par nature (protégées par les règles RLS).
 const MTG_ENVS = {
   prod:    { url: 'https://fxbetakueqkzipsqvtck.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk' },
@@ -2085,6 +2085,7 @@ const SB_FN = SB_URL + '/functions/v1/';
 if (MTG_ENV === 'recette') {
   // Bandeau permanent : impossible de confondre la recette avec le vrai site.
   document.title = '[RECETTE] ' + document.title;
+  const rb = document.createElement('meta'); rb.name = 'robots'; rb.content = 'noindex, nofollow'; document.head.appendChild(rb);
   document.addEventListener('DOMContentLoaded', () => {
     const b = document.createElement('div');
     b.textContent = 'RECETTE — données de test, paiements en mode test';
