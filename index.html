@@ -11733,7 +11733,8 @@ async function loadBookingRequests(container){
 /* ── Annulation par l'hôte (force majeure), validée par l'admin ──────
    L'hôte ne peut pas annuler lui-même : il envoie une demande motivée
    (Edge Function host-cancellation). Si l'admin l'accepte, le voyageur est
-   remboursé à 100 % et les nuits sont bloquées dans le calendrier. */
+   remboursé à 100 % et les nuits redeviennent disponibles (décision du
+   09/12/2026 : plus de blocage automatique). */
 const HOST_CANCEL_REASONS = [
   ['sinistre', '🔥 Sinistre (incendie, dégât des eaux…)'],
   ['panne',    '⚡ Panne grave (eau, électricité, chauffage…)'],
@@ -11781,7 +11782,7 @@ function openHostCancelModal(reqId){
         <div style="font-size:12px;color:var(--gray-500);margin-bottom:12px;">20 caractères minimum.</div>
         <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--gray-700);line-height:1.5;margin-bottom:16px;cursor:pointer;">
           <input type="checkbox" id="host-cancel-ack" style="margin-top:3px;">
-          <span>Si la demande est acceptée, je comprends que le voyageur sera <strong>remboursé intégralement</strong> et que ces nuits seront <strong>bloquées</strong> dans mon calendrier.</span>
+          <span>Si la demande est acceptée, je comprends que le voyageur sera <strong>remboursé intégralement</strong> et que ces nuits redeviendront <strong>disponibles</strong> (aussi sur Airbnb / Booking si mon calendrier est synchronisé). Si le logement n'est pas utilisable, je les bloquerai moi-même.</span>
         </label>
         <button id="host-cancel-send" onclick="submitHostCancel('${req.id}')" style="width:100%;background:#b42318;color:#fff;padding:12px;border-radius:var(--r-md);font-size:15px;font-weight:700;border:none;cursor:pointer;">Envoyer la demande</button>
       </div>
@@ -14144,7 +14145,7 @@ async function buildAdminHostCancellations(content){
       <div style="font-size:13px;margin:12px 0 6px;color:#374151;"><strong>Motif :</strong> ${HOST_CANCEL_LABELS[r.reason]||escHtml(r.reason)}</div>
       <div style="font-size:13px;color:#374151;background:#f8f9fa;border-left:3px solid #b42318;border-radius:0 8px 8px 0;padding:10px 12px;white-space:pre-wrap;margin-bottom:12px;">${escHtml(r.details||'')}</div>
       ${active
-        ? `<div style="background:#f0f7ff;border:1px solid #b3d4f0;border-radius:8px;padding:9px 12px;font-size:12.5px;color:#1d4f80;margin-bottom:12px;">En acceptant : réservation annulée, voyageur remboursé à 100 % (${r.paid_at ? escHtml(String(r.total))+' €' : 'rien à rembourser'}), nuits bloquées dans le calendrier de l'hôte, e-mails au voyageur et à l'hôte.</div>`
+        ? `<div style="background:#f0f7ff;border:1px solid #b3d4f0;border-radius:8px;padding:9px 12px;font-size:12.5px;color:#1d4f80;margin-bottom:12px;">En acceptant : réservation annulée, voyageur remboursé à 100 % (${r.paid_at ? escHtml(String(r.total))+' €' : 'rien à rembourser'}), nuits de nouveau disponibles (et sur Airbnb / Booking si synchronisé), e-mails au voyageur et à l'hôte.</div>`
         : `<div style="background:#fff8e0;border:1px solid #ffe080;border-radius:8px;padding:9px 12px;font-size:12.5px;color:#7a5a00;margin-bottom:12px;">La réservation n'est plus active (« ${escHtml(r.reservation_status)} ») : vous pouvez seulement refuser la demande.</div>`}
       ${active ? `<label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;color:#374151;line-height:1.5;margin-bottom:12px;cursor:pointer;">
         <input type="checkbox" id="hc-penalty-${r.id}" style="margin-top:3px;">
@@ -14173,7 +14174,7 @@ async function adminDecideHostCancel(id, accept){
   let note = '';
   const applyPenalty = !!document.getElementById('hc-penalty-'+id)?.checked;
   if(accept){
-    if(!confirm("Accepter l'annulation ?\n\nLa réservation sera annulée, le voyageur remboursé à 100 % et prévenu par e-mail, et les nuits bloquées dans le calendrier de l'hôte."
+    if(!confirm("Accepter l'annulation ?\n\nLa réservation sera annulée, le voyageur remboursé à 100 % et prévenu par e-mail, et les nuits de nouveau disponibles (aussi sur Airbnb / Booking si le calendrier est synchronisé)."
       + (applyPenalty ? "\n\nPénalité de 10 % appliquée à l'hôte, retenue sur sa prochaine location." : "\n\nSans pénalité pour l'hôte."))) return;
     note = prompt("Message pour l'hôte (facultatif) :", '') ?? '';
   } else {
