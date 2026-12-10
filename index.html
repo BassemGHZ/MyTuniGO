@@ -2061,8 +2061,14 @@ if (MTG_ENV === 'recette') {
   document.addEventListener('DOMContentLoaded', () => {
     const b = document.createElement('div');
     b.textContent = 'RECETTE — données de test, paiements en mode test';
-    b.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#d6336c;color:#fff;font:700 12px/1.9 system-ui,sans-serif;text-align:center;pointer-events:none;';
-    document.body.appendChild(b);
+    // En haut de la page (avant tout le reste) : visible dès l'ouverture, sur
+    // ordinateur comme sur mobile, et sur toutes les captures d'écran.
+    b.style.cssText = 'position:sticky;top:0;z-index:2147483647;background:#d6336c;color:#fff;font:700 13px/2 system-ui,sans-serif;text-align:center;letter-spacing:.03em;';
+    document.body.prepend(b);
+    // L'en-tête du site colle lui aussi en haut : on le décale sous le bandeau.
+    const st = document.createElement('style');
+    st.textContent = '.header{top:26px !important;}';
+    document.head.appendChild(st);
   });
 }
 const _sb = window.supabase.createClient(
