@@ -1118,37 +1118,9 @@ const BADGE_INFO = {
 };
 /* ===================== AUTH ===================== */
 const auth = {
+  // Anciennes données de démo retirées le 10/12/2026 (elles contenaient des
+  // mots de passe en clair, jamais utilisés pour la connexion).
   users:[
-    // ── Profil 1 : Utilisateur simple ──────────────────────────────
-    {id:1, role:'user',
-     firstName:"Sophie", lastName:"Moreau",
-     email:"sophie@exemple.com", password:"User1234!",
-     phone:"+33 6 12 34 56 78", avatar:"SM",
-     createdAt:"2024-03-10",
-     bankData:{iban:"",bic:"",bankName:"",accountName:"",paypalEmail:"",preferredMethod:"virement"},
-     bio:"Voyageuse passionnée, j'adore explorer les nouvelles destinations et les hébergements atypiques.",
-     verified:true, totalBookings:7, totalSpent:2840, loyaltyPoints:420, loyaltyTier:'Explorateur', photo:null},
-
-    // ── Profil 2 : Utilisateur ──────────────────────────────────────
-    {id:2, role:'user',
-     firstName:"Marc", lastName:"Leblanc",
-     email:"marc@exemple.com", password:"User5678!",
-     phone:"+33 6 98 76 54 32", avatar:"ML",
-     createdAt:"2023-06-01",
-     bankData:{iban:"FR76 3000 6000 0112 3456 7890 189",bic:"BNPAFRPPXXX",bankName:"BNP Paribas",accountName:"Marc Leblanc",paypalEmail:"marc@paypal.com",preferredMethod:"virement"},
-     bio:"Propriétaire de 2 appartements à Paris et Lyon. J'aime accueillir des voyageurs du monde entier.",
-     verified:true, superhost:false, totalListings:2, totalEarnings:8420,
-     responseRate:94, responseTime:'< 2h', loyaltyPoints:850, loyaltyTier:'Nomade', photo:null},
-
-    // ── Profil 3 : Admin ───────────────────────────────────────────
-    {id:3, role:'admin',
-     firstName:"Admin", lastName:"MyTunigo",
-     email:"admin@mytunigo.com", password:"Admin1234!",
-     phone:"+33 1 23 45 67 89", avatar:"AD",
-     createdAt:"2023-01-01",
-     bankData:{},
-     bio:"Compte administrateur de la plateforme MyTunigo.",
-     verified:true, isAdmin:true, photo:null},
   ],
   currentUser:null, dropdownOpen:false
 };
@@ -6320,7 +6292,6 @@ async function loadReservations(container){
   const uid = auth.currentUser.id;
 
   // Bascule automatiquement les réservations passées en "terminée" avant de les afficher
-  try{ await _sb.rpc('fn_auto_complete_reservations'); }catch(e){ console.warn('fn_auto_complete_reservations:', e.message); }
   await runReservationExpiry();
 
   const { data, error } = await _sb.from('reservations')
@@ -6388,7 +6359,6 @@ async function loadReservations(container){
   });
 
   // --- Mes réservations d'excursions ---
-  try{ await _sb.rpc('fn_auto_complete_excursion_bookings'); }catch(e){ console.warn('fn_auto_complete_excursion_bookings:', e.message); }
 
   const { data: excBk, error: excBkErr } = await _sb.from('excursion_bookings')
     .select('*').eq('guest_id', uid).order('created_at', {ascending:false});
@@ -11567,7 +11537,6 @@ async function loadBookingRequests(container){
   const statusMap = {pending:'en attente', awaiting:'acceptée', accepted:'confirmée', declined:'refusée', completed:'terminée', cancelled:'annulée', expired:'expirée'};
 
   // Bascule automatiquement les réservations passées en "terminée" avant de les afficher
-  try{ await _sb.rpc('fn_auto_complete_reservations'); }catch(e){ console.warn('fn_auto_complete_reservations:', e.message); }
   await runReservationExpiry();
 
   // 1. Mes propres annonces (pour restreindre aux demandes reçues sur MES biens)
@@ -12063,7 +12032,6 @@ async function loadExcursionBookingRequests(container){
   const filter = appState.excRequestsFilter||'all';
   const statusMap = {pending:'en attente', awaiting:'acceptée', accepted:'confirmée', declined:'refusée', completed:'terminée', cancelled:'annulée', expired:'expirée'};
 
-  try{ await _sb.rpc('fn_auto_complete_excursion_bookings'); }catch(e){ console.warn('fn_auto_complete_excursion_bookings:', e.message); }
 
   const { data: myExcs, error: excErr } = await _sb.from('excursions').select('id,title,meeting_time').eq('owner_id', uid);
   if(excErr){ if(container){container.innerHTML='<div style="padding:24px;color:red;">Erreur : '+excErr.message+'</div>';} return; }
@@ -16685,7 +16653,7 @@ function buildCGUPage(){
   var articles = [
     {num:'1',title:'Définitions',body:'<b>MyTunigo</b> : la société éditrice de la plateforme mytunigo.com.<br><b>Plateforme</b> : le site web mytunigo.com.<br><b>Utilisateur</b> : toute personne utilisant la Plateforme.<br><b>Voyageur</b> : utilisateur cherchant à réserver un hébergement.<br><b>Hôte</b> : utilisateur proposant un hébergement à la location.<br><b>Annonce</b> : description publiée par un Hôte.<br><b>Réservation</b> : accord conclu entre un Voyageur et un Hôte.'},
     {num:'2',title:'Objet et champ d\'application',body:'Les présentes CGU régissent l\'accès et l\'utilisation de MyTunigo, conformément au droit français, au Règlement DSA (UE) 2022/2065, au Règlement P2B (UE) 2019/1150 et à la loi LCEN n°2004-575. MyTunigo agit en qualité d\'hébergeur et d\'intermédiaire.'},
-    {num:'3',title:'Inscription et compte utilisateur',body:'<b>3.1</b> Réservée aux personnes majeures (18 ans+). Informations exactes et à jour obligatoires.<br><b>3.2 Vérification e-mail</b> : code OTP à 6 chiffres, valable 15 minutes.<br><b>3.3 Sécurité</b> : l\'Utilisateur est seul responsable de la confidentialité de ses identifiants.'},
+    {num:'3',title:'Inscription et compte utilisateur',body:'<b>3.1</b> Réservée aux personnes majeures (18 ans+). Informations exactes et à jour obligatoires.<br><b>3.2 Vérification e-mail</b> : un lien de confirmation est envoyé à l\'adresse indiquée ; le compte est activé après un clic sur ce lien.<br><b>3.3 Sécurité</b> : l\'Utilisateur est seul responsable de la confidentialité de ses identifiants.'},
     {num:'4',title:'Services proposés',body:'Mise en relation Hôtes/Voyageurs pour location saisonnière. Services : publication d\'annonces, réservation, messagerie, calendrier, fidélité.<br><br>Conformément à l\'article L.324-1 du Code du tourisme, les locations courte durée peuvent nécessiter une déclaration en mairie. L\'Hôte en est seul responsable.'},
     {num:'5',title:'Obligations des Hôtes',body:'L\'Hôte s\'engage à :<ul style="margin:8px 0 0 20px;line-height:2;"><li>Être propriétaire ou disposer des droits nécessaires</li><li>Respecter la législation (déclaration mairie, taxe de séjour, fiscalité)</li><li>Fournir des informations exactes et des photos représentatives</li><li>Souscrire une assurance couvrant les risques locatifs</li><li>Respecter le RGPD pour les données des Voyageurs</li></ul>'},
     {num:'6',title:'Obligations des Voyageurs',body:'Le Voyageur s\'engage à :<ul style="margin:8px 0 0 20px;line-height:2;"><li>Utiliser le logement conformément à sa destination</li><li>Respecter le nombre maximum d\'occupants</li><li>Restituer le logement dans son état initial</li><li>Informer l\'Hôte en cas de dommages</li><li>Ne pas sous-louer sans accord écrit de l\'Hôte</li></ul>'},
