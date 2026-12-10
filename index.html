@@ -6,7 +6,7 @@
 <!-- SEC-008 : politique de sécurité du contenu. Seules ces origines peuvent fournir
      scripts, styles, images et connexions. (frame-ancestors n'est pas lu dans une balise
      meta : la protection contre l'intégration en cadre est faite en JavaScript plus bas.) -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co https://RECETTE_REF.supabase.co https://*.tile.openstreetmap.org https://unpkg.com https://*.googleusercontent.com; connect-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co wss://fxbetakueqkzipsqvtck.supabase.co https://RECETTE_REF.supabase.co wss://RECETTE_REF.supabase.co https://nominatim.openstreetmap.org https://api.pwnedpasswords.com; frame-src https://www.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co https://uazfknyxszdtksttzvwr.supabase.co https://*.tile.openstreetmap.org https://unpkg.com https://*.googleusercontent.com; connect-src 'self' data: blob: https://fxbetakueqkzipsqvtck.supabase.co wss://fxbetakueqkzipsqvtck.supabase.co https://uazfknyxszdtksttzvwr.supabase.co wss://uazfknyxszdtksttzvwr.supabase.co https://nominatim.openstreetmap.org https://api.pwnedpasswords.com; frame-src https://www.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <script>
   // SEC-008 : refuse d'être affiché dans un cadre d'un autre site (anti-clickjacking)
@@ -2076,7 +2076,7 @@ async function safeSupabaseFetch(input, init){
 // Les clés « anon » sont publiques par nature (protégées par les règles RLS).
 const MTG_ENVS = {
   prod:    { url: 'https://fxbetakueqkzipsqvtck.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4YmV0YWt1ZXFremlwc3F2dGNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI1NDk1MjAsImV4cCI6MjA5ODEyNTUyMH0.e3RRfDjfmH4EJjRiX2UDJhyNKzhWhiHYay8wJFoQYNk' },
-  recette: { url: 'https://RECETTE_REF.supabase.co', key: 'RECETTE_ANON_KEY' }
+  recette: { url: 'https://uazfknyxszdtksttzvwr.supabase.co', key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhemZrbnl4c3pkdGtzdHR6dndyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5MjUwOTMsImV4cCI6MjExMjUwMTA5M30.CeM3iQMH2BQX0zi8e-65wI-SXyypjsWqOoMR5PfQvw4' }
 };
 const MTG_ENV = (/^recette\.mytunigo\.com$/.test(location.hostname) || /\.pages\.dev$/.test(location.hostname)) ? 'recette' : 'prod';
 const SB_URL = MTG_ENVS[MTG_ENV].url;
