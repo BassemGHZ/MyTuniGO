@@ -16873,8 +16873,14 @@ try{
 try{
   const q = new URLSearchParams(window.location.search + '&' + window.location.hash.replace(/^#/, ''));
   const err = q.get('error_description') || q.get('error');
+  const errCode = q.get('error_code') || '';
   if(err){
-    const msg = /email/i.test(err)
+    // Lien reçu par e-mail (confirmation, mot de passe oublié) périmé ou déjà
+    // utilisé : Supabase renvoie error_code=otp_expired et un texte contenant
+    // « Email link… », qui était pris à tort pour l'erreur Facebook.
+    const msg = /otp_expired/i.test(errCode) || /link is invalid|has expired/i.test(err)
+      ? "Ce lien a expiré ou a déjà été utilisé. Si vous venez de confirmer votre adresse, connectez-vous ; sinon, demandez un nouveau lien avec « Mot de passe oublié »."
+      : /external provider|provider.*email|email.*provider/i.test(err)
       ? "Votre compte Facebook ne partage pas d'adresse e-mail. Ajoutez-en une dans Facebook (ou autorisez son partage), ou inscrivez-vous avec votre e-mail."
       : /access_denied|denied|cancel/i.test(err)
       ? 'Connexion annulée.'
