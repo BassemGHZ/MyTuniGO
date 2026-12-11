@@ -90,7 +90,7 @@
   .user-dropdown{position:absolute;top:44px;right:0;background:#fff;border-radius:var(--r-lg);box-shadow:var(--shadow-lg);min-width:200px;overflow:hidden;border:1px solid var(--gray-200);z-index:200;animation:fadeDown .15s ease;}
   @keyframes fadeDown{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
   .ud-header{padding:14px 16px;background:var(--gray-50);border-bottom:1px solid var(--gray-200);}
-  .ud-name{font-weight:700;font-size:15px;}
+  .ud-name{font-weight:700;font-size:15px;color:var(--gray-900);}
   .ud-email{font-size:12px;color:var(--gray-500);margin-top:2px;}
   .ud-item{padding:11px 16px;font-size:14px;color:var(--gray-700);cursor:pointer;display:flex;align-items:center;gap:10px;transition:background .15s;}
   .ud-item:hover{background:var(--gray-50);}
@@ -1513,10 +1513,10 @@ function toggleDropdown(){
       <div style="display:flex;align-items:center;gap:10px;">
         ${u.photo
           ? '<img src="'+u.photo+'" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;">'
-          : '<div style="width:40px;height:40px;border-radius:50%;background:var(--yellow);color:var(--gray-900);font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'+u.firstName[0]+u.lastName[0]+'</div>'}
+          : '<div style="width:40px;height:40px;border-radius:50%;background:var(--yellow);color:var(--gray-900);font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'+escHtml((u.firstName||'?')[0]+(u.lastName||' ')[0])+'</div>'}
         <div>
-          <div class="ud-name">${u.firstName} ${u.lastName}</div>
-          <div class="ud-email">${u.email}</div>
+          <div class="ud-name">${escHtml(u.firstName)} ${escHtml(u.lastName)}</div>
+          <div class="ud-email">${escHtml(u.email)}</div>
         </div>
       </div>
     </div>
