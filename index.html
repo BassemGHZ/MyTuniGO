@@ -4647,7 +4647,11 @@ async function loadEmailPrefs(){
   const box=document.getElementById('profil-email-prefs');
   if(!box || !auth.currentUser) return;
   const { data, error } = await _sb.rpc('fn_my_email_prefs');
-  if(error){ console.warn('fn_my_email_prefs', error.message); return; }
+  if(error){
+    console.warn('fn_my_email_prefs', error.message);
+    box.insertAdjacentHTML('beforeend', `<div style="font-size:12px;color:var(--red);padding:6px 0 0 26px;">Préférences indisponibles pour le moment. Réessayez plus tard.</div>`);
+    return;
+  }
   box.innerHTML = emailPrefsCardHTML(data);
 }
 async function setEmailPref(cat, el){
