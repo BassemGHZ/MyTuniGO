@@ -17476,12 +17476,16 @@ function initAssistantWidget(){
 // l'invite à décrire le séjour et pré-remplit la question avec ce qui est
 // déjà saisi dans la barre (destination, voyageurs). La barre reste intacte.
 function openAliyaSearch(){
-  if(!_mtAssistantOpen){
-    // ouverture directe, sans le message d'accueil général
-    _mtAssistantOpen = true;
-    const panel = document.getElementById('mt-assistant-panel');
-    if(panel) panel.style.display = 'flex';
+  const panel = document.getElementById('mt-assistant-panel');
+  if(_mtAssistantOpen){
+    // 2e clic : on referme la fenêtre de discussion (la conversation est conservée)
+    _mtAssistantOpen = false;
+    if(panel) panel.style.display = 'none';
+    return;
   }
+  // ouverture directe, sans le message d'accueil général
+  _mtAssistantOpen = true;
+  if(panel) panel.style.display = 'flex';
   const dest = (document.getElementById('s-dest')?.value || '').trim();
   const guests = parseInt(document.getElementById('s-guests')?.value, 10) || 0;
   appendAssistantBubble('assistant', "Décrivez-moi ce que vous cherchez : le lieu, le nombre de personnes, votre budget par nuit, le type de logement ou l'activité qui vous tente… Je vous propose les annonces qui correspondent.");
