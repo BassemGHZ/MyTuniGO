@@ -17478,13 +17478,38 @@ function toggleAssistant(){
   }
 }
 
+// Réponse d'Aliya : texte brut, mais les liens vers les annonces du site
+// (mytunigo.com, recette.mytunigo.com ou l'adresse en cours) deviennent des
+// liens cliquables « Voir le logement / l'excursion », ouverts dans un nouvel
+// onglet pour garder la conversation. Aucun HTML venant de la réponse n'est
+// interprété : tout passe par des nœuds texte.
+function aliyaFillText(el, text){
+  const okHosts = new Set([location.host, 'mytunigo.com', 'www.mytunigo.com', 'recette.mytunigo.com']);
+  String(text||'').split(/(https?:\/\/[^\s<>"]+)/g).forEach((part, i) => {
+    if(i % 2 === 0){ if(part) el.appendChild(document.createTextNode(part)); return; }
+    let url = part, tail = '';
+    const m = url.match(/[).,;:!?»]+$/); if(m){ tail = m[0]; url = url.slice(0, -tail.length); }
+    let u = null; try{ u = new URL(url); }catch(e){}
+    if(!u || u.protocol !== 'https:' || !okHosts.has(u.host)){ el.appendChild(document.createTextNode(part)); return; }
+    // Lien vers l'environnement en cours (la recette ouvre la recette)
+    const target = location.origin + u.pathname + u.search + u.hash;
+    const a = document.createElement('a');
+    a.href = target; a.target = '_blank'; a.rel = 'noopener';
+    a.textContent = u.searchParams.has('exc') ? "→ Voir l'excursion" : u.searchParams.has('logement') ? '→ Voir le logement' : '→ Ouvrir';
+    a.style.cssText = 'color:var(--blue);font-weight:700;text-decoration:underline;';
+    el.appendChild(a);
+    if(tail) el.appendChild(document.createTextNode(tail));
+  });
+}
+
 function appendAssistantBubble(role, text){
   const box = document.getElementById('mt-assistant-msgs');
   if(!box) return;
   const bubble = document.createElement('div');
   const isUser = role==='user';
   bubble.style.cssText = `max-width:85%;padding:9px 13px;border-radius:14px;font-size:13px;line-height:1.5;white-space:pre-wrap;align-self:${isUser?'flex-end':'flex-start'};background:${isUser?'var(--blue)':'#fff'};color:${isUser?'#fff':'var(--gray-800)'};border:${isUser?'none':'1px solid var(--gray-200)'};`;
-  bubble.textContent = text;
+  if(isUser) bubble.textContent = text;
+  else aliyaFillText(bubble, text);
   if(isUser){
     box.appendChild(bubble);
   } else {
