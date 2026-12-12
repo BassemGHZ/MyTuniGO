@@ -142,7 +142,9 @@ async function checkAlerts() {
     const prof = profMap[al.user_id];
     const unsub = unsubLink(prefs.token, "price_alerts");
     if (await sendMail(prof?.email,
-      `💰 Baisse de prix sur ${ann.name ?? "un de vos favoris"} !`.slice(0, 150),
+      // Prix dans l'objet : chaque alerte a un objet différent, Gmail ne la
+      // regroupe pas avec les précédentes (sinon il masque le contenu répété).
+      `💰 ${ann.name ?? "Un de vos favoris"} : ${money(oldPrice)} € → ${money(newPrice)} € la nuit`.slice(0, 150),
       priceDropHtml(prof?.first_name ?? "", ann.name ?? "", oldPrice, newPrice, String(ann.id), unsub), unsub)) sent++;
   }
   return json({ ok: true, sent, skipped });
