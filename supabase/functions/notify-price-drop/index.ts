@@ -8,6 +8,11 @@
 //          maintenant moins cher que le prix suivi : e-mail au voyageur,
 //          puis le prix suivi est mis à jour (pas de double alerte).
 //
+// RGPD (12/12/2026) : e-mail commercial. Envoyé seulement si le voyageur ne
+// s'est pas désinscrit (email_preferences.price_alerts, via fn_email_prefs_for) ;
+// lien de désinscription en un clic dans l'e-mail + en-tête List-Unsubscribe.
+// Si les préférences ne peuvent pas être lues, l'e-mail n'est PAS envoyé.
+//
 // Sécurité : aucun destinataire ni contenu n'est accepté depuis l'appel ;
 // tout est relu en base. Le traitement est idempotent (chaque alerte est
 // « réservée » avant l'envoi) : un appel en trop n'envoie rien de plus.
@@ -44,13 +49,14 @@ const money = (n: unknown) => {
   return Number.isFinite(v) ? (Number.isInteger(v) ? String(v) : v.toFixed(2)) : "—";
 };
 
-async function sendMail(to: string | null | undefined, subject: string, html: string): Promise<boolean> {
+async function sendMail(to: string | null | undefined, subject: string, html: string, unsubUrl?: string): Promise<boolean> {
   if (!to) { mailErrors.push(`destinataire vide pour « ${subject} »`); return false; }
   if (!RESEND_API_KEY) { mailErrors.push("RESEND_API_KEY manquant dans les secrets"); return false; }
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: FROM, to: [to], subject, html }),
+    body: JSON.stringify({ from: FROM, to: [to], subject, html,
+      ...(unsubUrl ? { headers: { "List-Unsubscribe": `<${unsubUrl}>` } } : {}) }),
   });
   if (!r.ok) {
     const txt = await r.text();
@@ -61,7 +67,19 @@ async function sendMail(to: string | null | undefined, subject: string, html: st
   return true;
 }
 
-function priceDropHtml(firstName: string, propName: string, oldPrice: number, newPrice: number) {
+// Lien de désinscription en un clic (page du site, sans connexion).
+const unsubLink = (token: string, cat: "price_alerts" | "excursion_suggestions") =>
+  `${SITE}/?unsub=${encodeURIComponent(token)}&c=${cat}`;
+
+type EmailPrefs = { token: string; price_alerts: boolean; excursion_suggestions: boolean };
+async function emailPrefs(userId: string): Promise<EmailPrefs | null> {
+  const { data, error } = await admin.rpc("fn_email_prefs_for", { p_user: userId });
+  if (error) { mailErrors.push(`fn_email_prefs_for : ${error.message}`); return null; }
+  const row = Array.isArray(data) ? data[0] : data;
+  return row?.token ? row as EmailPrefs : null;
+}
+
+function priceDropHtml(firstName: string, propName: string, oldPrice: number, newPrice: number, annonceId: string, unsubUrl: string) {
   const pct = oldPrice > 0 ? Math.round(((oldPrice - newPrice) / oldPrice) * 100) : 0;
   return `<!doctype html><html><body style="margin:0;background:#f3f6fa;font-family:-apple-system,'Segoe UI',Arial,sans-serif;color:#212529;">
   <div style="max-width:560px;margin:0 auto;padding:24px 16px;">
@@ -80,8 +98,9 @@ function priceDropHtml(firstName: string, propName: string, oldPrice: number, ne
           ${pct > 0 ? `<span style="background:#0d9e6e;color:#fff;font-size:12px;font-weight:800;padding:2px 8px;border-radius:12px;margin-left:8px;">-${pct}%</span>` : ""}
         </div>
       </div>
-      <div style="text-align:center;margin:24px 0 8px;"><a href="${SITE}" style="display:inline-block;background:#0071c2;color:#fff;text-decoration:none;font-weight:800;font-size:16px;padding:13px 28px;border-radius:8px;">Voir l'annonce</a></div>
-      <div style="font-size:13px;color:#6c757d;line-height:1.6;margin-top:16px;">Vous recevez cet e-mail car vous avez activé une alerte de prix sur vos favoris MyTunigo.</div>
+      <div style="text-align:center;margin:24px 0 8px;"><a href="${SITE}/?logement=${encodeURIComponent(annonceId)}" style="display:inline-block;background:#0071c2;color:#fff;text-decoration:none;font-weight:800;font-size:16px;padding:13px 28px;border-radius:8px;">Voir l'annonce</a></div>
+      <div style="font-size:13px;color:#6c757d;line-height:1.6;margin-top:16px;">Vous recevez cet e-mail car vous suivez ce logement dans vos favoris MyTunigo.<br>
+        <a href="${esc(unsubUrl)}" style="color:#6c757d;">Ne plus recevoir les alertes de prix par e-mail</a></div>
     </div>
   </div></body></html>`;
 }
@@ -89,7 +108,7 @@ function priceDropHtml(firstName: string, propName: string, oldPrice: number, ne
 async function checkAlerts() {
   const { data: alerts, error } = await admin.from("price_alerts").select("id,user_id,annonce_id,tracked_price");
   if (error) return json({ error: error.message }, 500);
-  if (!alerts?.length) return json({ ok: true, sent: 0 });
+  if (!alerts?.length) return json({ ok: true, sent: 0, skipped: 0 });
 
   const annIds = [...new Set(alerts.map((a) => a.annonce_id))];
   const userIds = [...new Set(alerts.map((a) => a.user_id))];
@@ -102,7 +121,7 @@ async function checkAlerts() {
   const annMap = Object.fromEntries((anns ?? []).map((a) => [a.id, a]));
   const profMap = Object.fromEntries((profs ?? []).map((p) => [p.id, p]));
 
-  let sent = 0;
+  let sent = 0, skipped = 0;
   for (const al of alerts) {
     const ann = annMap[al.annonce_id];
     if (!ann || ann.status !== "publiée") continue;
@@ -116,12 +135,17 @@ async function checkAlerts() {
     if (claimErr) return json({ error: claimErr.message, sent }, 500);
     if (!claimed?.length) continue;
 
+    // Désinscrit (ou préférences illisibles) : pas d'e-mail. Le prix suivi
+    // est quand même mis à jour, pour ne pas envoyer d'alerte en retard.
+    const prefs = await emailPrefs(al.user_id);
+    if (!prefs || !prefs.price_alerts) { skipped++; continue; }
     const prof = profMap[al.user_id];
+    const unsub = unsubLink(prefs.token, "price_alerts");
     if (await sendMail(prof?.email,
       `💰 Baisse de prix sur ${ann.name ?? "un de vos favoris"} !`.slice(0, 150),
-      priceDropHtml(prof?.first_name ?? "", ann.name ?? "", oldPrice, newPrice))) sent++;
+      priceDropHtml(prof?.first_name ?? "", ann.name ?? "", oldPrice, newPrice, String(ann.id), unsub), unsub)) sent++;
   }
-  return json({ ok: true, sent });
+  return json({ ok: true, sent, skipped });
 }
 
 Deno.serve(async (req) => {

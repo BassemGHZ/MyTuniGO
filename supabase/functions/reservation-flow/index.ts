@@ -18,6 +18,12 @@
 //          e-mails au voyageur et à l'hôte. Idempotent (appelé par pg_cron
 //          toutes les 10 min et par le site avant chaque vérification).
 //
+// RGPD (12/12/2026) : le bloc « Excursions à moins de 50 km » est commercial.
+// Il n'est ajouté que si le voyageur ne s'est pas désinscrit
+// (email_preferences.excursion_suggestions, via fn_email_prefs_for) et il
+// contient un lien de désinscription en un clic. Préférences illisibles :
+// pas de bloc (l'e-mail de réservation, lui, part toujours).
+//
 // Secrets utilisés (Supabase > Edge Functions > Secrets) :
 //   RESEND_API_KEY           (déjà utilisé par les autres fonctions)
 //   RESEND_FROM   (facultatif) défaut : "MyTunigo <noreply@mytunigo.com>"
@@ -170,8 +176,13 @@ function codeBlock(code: string | null | undefined, who: "guest" | "host", kind:
 // fn_excursions_near_annonce), des mieux notées aux moins bien notées.
 // Bloc facultatif : en cas d'erreur ou s'il n'y en a aucune, rien n'est ajouté.
 const NEAR_MAX_IN_MAIL = 15;
-async function nearbyExcursionsBlock(logementId: string | null | undefined): Promise<string> {
-  if (!logementId) return "";
+async function nearbyExcursionsBlock(logementId: string | null | undefined, guestId: string | null | undefined): Promise<string> {
+  if (!logementId || !guestId) return "";
+  const { data: prefData, error: prefErr } = await admin.rpc("fn_email_prefs_for", { p_user: guestId });
+  if (prefErr) { console.error("fn_email_prefs_for", prefErr.message); return ""; }
+  const prefs = (Array.isArray(prefData) ? prefData[0] : prefData) as { token?: string; excursion_suggestions?: boolean } | null;
+  if (!prefs?.token || !prefs.excursion_suggestions) return "";
+  const unsubUrl = `${SITE}/?unsub=${encodeURIComponent(prefs.token)}&c=excursion_suggestions`;
   const { data, error } = await admin.rpc("fn_excursions_near_annonce", { p_annonce_id: logementId, p_radius_km: 50 });
   if (error) { console.error("fn_excursions_near_annonce", error.message); return ""; }
   // deno-lint-ignore no-explicit-any
@@ -202,6 +213,7 @@ async function nearbyExcursionsBlock(logementId: string | null | undefined): Pro
     <div style="font-size:13px;color:#6c757d;margin-bottom:6px;">Profitez de votre séjour : voici les excursions proches, les mieux notées en premier.</div>
     <table style="width:100%;border-collapse:collapse;">${items}</table>
     ${more}
+    <div style="font-size:12px;color:#adb5bd;margin-top:12px;"><a href="${esc(unsubUrl)}" style="color:#adb5bd;">Ne plus recevoir de suggestions d'excursions par e-mail</a></div>
   </div>`;
 }
 
@@ -231,7 +243,7 @@ async function notifyAccepted(body: any) {
   if (readErr) return json({ error: readErr.message }, 500);
   if (!r) return json({ error: "not_found" }, 404);
   if (r.status !== "acceptée") return json({ error: "not_acceptée" }, 409);
-  const [c, nearby] = await Promise.all([loadContext(r), nearbyExcursionsBlock(r.logement_id)]);
+  const [c, nearby] = await Promise.all([loadContext(r), nearbyExcursionsBlock(r.logement_id, r.guest_id)]);
   const hostMsg = (body.host_message ?? "").toString().trim();
   await sendMail(
     c.guestEmail,
@@ -315,7 +327,7 @@ async function confirmPayment(req: Request, body: any) {
   if (!updated || !updated.length) return json({ error: "expired" }, 409);
   const r = updated[0];
 
-  const [c, nearby] = await Promise.all([loadContext(r), nearbyExcursionsBlock(r.logement_id)]);
+  const [c, nearby] = await Promise.all([loadContext(r), nearbyExcursionsBlock(r.logement_id, r.guest_id)]);
   const net = await hostNetFor(r, c.ownerId);
   await Promise.all([
     sendMail(

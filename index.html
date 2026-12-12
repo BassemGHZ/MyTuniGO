@@ -4619,6 +4619,87 @@ async function pushOnAuthChange(){
 // Bandeau fermé : il revient 3 jours plus tard tant que l'appareil n'est pas abonné
 function pushBannerDismissed(){ try{ const t=+localStorage.getItem('mt_push_banner_at')||0; return Date.now()-t < 3*86400000; }catch(e){ return false; } }
 function dismissPushBanner(){ try{ localStorage.setItem('mt_push_banner_at', String(Date.now())); }catch(e){} const b=document.getElementById('push-banner'); if(b) b.remove(); }
+// ── E-mails commerciaux (RGPD, 12/12/2026) ─────────────────────────────
+// Les e-mails de service (demandes, paiements, messages, avis) partent
+// toujours. Les deux catégories commerciales se désactivent ici ou par le
+// lien en bas de chaque e-mail : https://mytunigo.com/?unsub=<jeton>&c=<catégorie>
+const EMAIL_PREF_CATS = {
+  price_alerts: { label: 'Alertes de prix', help: 'Baisse de prix sur un logement de vos favoris', phrase: 'les alertes de prix' },
+  excursion_suggestions: { label: "Suggestions d'excursions", help: 'Excursions proches de votre logement, dans les e-mails de réservation', phrase: "les suggestions d'excursions" },
+};
+function emailPrefsCardHTML(prefs){
+  const rows = Object.entries(EMAIL_PREF_CATS).map(([k,c])=>{
+    const on = prefs ? !!prefs[k] : null;
+    return `<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0 0 26px;cursor:${prefs?'pointer':'default'};">
+      <span><span style="font-size:13px;font-weight:600;">${c.label}</span><br><span style="font-size:12px;color:var(--gray-500);">${c.help}</span></span>
+      <input type="checkbox" ${on?'checked':''} ${prefs?'':'disabled'} onchange="setEmailPref('${k}', this)" style="width:18px;height:18px;accent-color:var(--blue);flex-shrink:0;">
+    </label>`;
+  }).join('');
+  return `<div style="display:flex;align-items:center;gap:8px;">
+      <span>🔔</span>
+      <div>
+        <div style="font-size:13px;font-weight:600;">Notifications e-mail</div>
+        <div style="font-size:12px;color:var(--gray-500);">Demandes, paiements, messages et avis : toujours envoyés</div>
+      </div>
+    </div>${rows}`;
+}
+async function loadEmailPrefs(){
+  const box=document.getElementById('profil-email-prefs');
+  if(!box || !auth.currentUser) return;
+  const { data, error } = await _sb.rpc('fn_my_email_prefs');
+  if(error){ console.warn('fn_my_email_prefs', error.message); return; }
+  box.innerHTML = emailPrefsCardHTML(data);
+}
+async function setEmailPref(cat, el){
+  el.disabled = true;
+  const { data, error } = await _sb.rpc('fn_set_my_email_pref', { p_category: cat, p_enabled: el.checked });
+  el.disabled = false;
+  if(error){ el.checked = !el.checked; showToast("Impossible d'enregistrer ce choix. Réessayez.",'var(--red)'); return; }
+  const box=document.getElementById('profil-email-prefs');
+  if(box) box.innerHTML = emailPrefsCardHTML(data);
+  showToast(el.checked ? '✅ E-mails réactivés : '+EMAIL_PREF_CATS[cat].phrase : 'E-mails désactivés : '+EMAIL_PREF_CATS[cat].phrase, el.checked ? 'var(--green)' : 'var(--gray-600)');
+}
+// Lien « Ne plus recevoir… » d'un e-mail : fonctionne sans être connecté.
+async function handleUnsubscribeLink(token, cat){
+  const c = EMAIL_PREF_CATS[cat];
+  const ov=document.createElement('div');
+  ov.className='modal-overlay';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.onclick=(e)=>{ if(e.target===ov) ov.remove(); };
+  const box=document.createElement('div');
+  box.style.cssText='background:#fff;border-radius:14px;max-width:400px;width:100%;padding:22px;';
+  ov.appendChild(box);
+  document.body.appendChild(ov);
+  const btn=(label, primary)=>`<button data-act="${label}" style="width:100%;margin-top:8px;background:${primary?'var(--blue)':'#fff'};color:${primary?'#fff':'var(--blue)'};border:${primary?'none':'2px solid var(--blue)'};border-radius:var(--r-md);padding:11px;font-size:14px;font-weight:700;cursor:pointer;">${label}</button>`;
+  const show=(title, text, buttons)=>{
+    box.innerHTML=`<div style="font-size:18px;font-weight:800;margin-bottom:10px;">${title}</div>
+      <p style="font-size:14px;color:var(--gray-600);line-height:1.6;margin-bottom:10px;">${text}</p>${buttons}`;
+  };
+  const call = async (enabled)=>{
+    const { error } = await _sb.rpc('fn_email_set_by_token', { p_token: token, p_category: cat, p_enabled: enabled });
+    return !error;
+  };
+  const unsubscribed = ()=>{
+    show('✅ Désinscription confirmée',
+      `Vous ne recevrez plus ${c.phrase} par e-mail.<br><br><span style="font-size:13px;">Les e-mails liés à vos réservations, paiements et messages continuent d'arriver. Vous pouvez changer d'avis à tout moment dans <strong>Mon profil › Préférences</strong>.</span>`,
+      btn('Fermer', true) + btn('Me réabonner', false));
+    box.querySelector('[data-act="Fermer"]').onclick=()=>ov.remove();
+    box.querySelector('[data-act="Me réabonner"]').onclick=async(e)=>{
+      e.target.disabled=true;
+      if(await call(true)){
+        show('🔔 Réabonnement confirmé', `Vous recevrez de nouveau ${c.phrase} par e-mail.`, btn('Fermer', true));
+        box.querySelector('[data-act="Fermer"]').onclick=()=>ov.remove();
+      } else { e.target.disabled=false; showToast('Une erreur est survenue. Réessayez.','var(--red)'); }
+    };
+  };
+  show('Désinscription en cours…', 'Un instant…', '');
+  if(await call(false)) unsubscribed();
+  else {
+    show('Lien non valide', "Ce lien de désinscription n'est pas valide ou a expiré. Connectez-vous et choisissez vos e-mails dans <strong>Mon profil › Préférences</strong>.", btn('Fermer', true));
+    box.querySelector('[data-act="Fermer"]').onclick=()=>ov.remove();
+  }
+}
+
 function showPushIOSHelp(){
   const ov=document.createElement('div');
   ov.className='modal-overlay';
@@ -7715,7 +7796,6 @@ function buildProfil(){
           <div style="display:flex;flex-direction:column;gap:10px;">
             ${[
               ['💶','Devise','EUR — Euro'],
-              ['🔔','Notifications e-mail','✅ Activées : demandes, paiements, messages, alertes de prix'],
             ].map(([icon,label,val])=>`
               <div style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--gray-100);">
                 <span>${icon}</span>
@@ -7724,6 +7804,8 @@ function buildProfil(){
                   <div style="font-size:12px;color:var(--gray-500);">${val}</div>
                 </div>
               </div>`).join('')}
+            <div id="profil-email-prefs" style="padding:9px 0;border-bottom:1px solid var(--gray-100);">${emailPrefsCardHTML(null)}</div>
+            ${(setTimeout(loadEmailPrefs,0),'')}
             <div id="profil-push">${pushCardHTML()}</div>
           </div>
         </div>
@@ -16714,6 +16796,7 @@ function buildPrivacyPage(){
     {title:'Quelles données ?',body:'Identité (nom, prénom), coordonnées (email, téléphone), navigation (IP, pages), historique des réservations et annonces.'},
     {title:'Pourquoi ?',body:'<ul style="margin:8px 0 0 20px;line-height:2;"><li>Gestion des comptes et authentification</li><li>Traitement des réservations</li><li>Envoi de notifications et confirmations</li><li>Amélioration des services</li><li>Obligations légales</li></ul>'},
     {title:'Base légale (RGPD art. 6)',body:'Exécution du contrat (réservations) · Consentement (cookies analytiques) · Obligation légale (conservation fiscale) · Intérêt légitime (sécurité).'},
+    {title:'E-mails commerciaux',body:'En plus des e-mails liés à votre compte et à vos réservations, MyTunigo peut vous envoyer deux types d\'e-mails commerciaux, sur des services proches de ceux que vous utilisez : les <b>alertes de prix</b> (baisse de prix d\'un logement de vos favoris) et les <b>suggestions d\'excursions</b> proches de votre logement. Chacun de ces e-mails contient un lien pour ne plus les recevoir, en un clic et sans vous connecter. Vous pouvez aussi les désactiver ou les réactiver à tout moment dans <b>Mon profil › Préférences</b>.'},
     {title:'Durée de conservation',body:'Données de compte : 3 ans après la dernière activité. Réservations : 5 ans (obligations comptables). Navigation : 13 mois maximum.'},
     {title:'Vos droits',body:'Articles 15 à 22 du RGPD :<ul style="margin:8px 0 0 20px;line-height:2;"><li><b>Accès</b> : copie de vos données</li><li><b>Rectification</b> : corriger vos données</li><li><b>Suppression</b> : effacement</li><li><b>Portabilité</b> : format structuré</li><li><b>Opposition</b> : s\'opposer à certains traitements</li></ul>Exercice : contact@mytunigo.com — réponse sous 30 jours.'},
     {title:'Réclamation',body:'Auprès de la <b>CNIL</b> : cnil.fr · 3 Place de Fontenoy, 75007 Paris.'},
@@ -16827,6 +16910,14 @@ try{
       { page:'excursion-payment', ids: Object.fromEntries(NAV_ID_KEYS.map(k=>[k, appState[k]])) },
       '', window.location.pathname+'#excursion-payment'
     );
+  }
+  // Lien de désinscription d'un e-mail commercial :
+  // https://mytunigo.com/?unsub=<jeton>&c=price_alerts|excursion_suggestions
+  const _unsubParams = new URLSearchParams(window.location.search);
+  const _unsubTok = _unsubParams.get('unsub'), _unsubCat = _unsubParams.get('c');
+  if(_unsubTok && /^[0-9a-f-]{36}$/i.test(_unsubTok) && ['price_alerts','excursion_suggestions'].includes(_unsubCat)){
+    history.replaceState(null, '', window.location.pathname);
+    setTimeout(()=>handleUnsubscribeLink(_unsubTok, _unsubCat), 600);
   }
   // Lien générique (clic sur une notification) : https://mytunigo.com/?go=<page>
   const _goParam = new URLSearchParams(window.location.search).get('go');
