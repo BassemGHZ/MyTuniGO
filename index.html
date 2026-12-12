@@ -17485,7 +17485,11 @@ function toggleAssistant(){
 // interprété : tout passe par des nœuds texte.
 function aliyaFillText(el, text){
   const okHosts = new Set([location.host, 'mytunigo.com', 'www.mytunigo.com', 'recette.mytunigo.com']);
-  String(text||'').split(/(https?:\/\/[^\s<>"]+)/g).forEach((part, i) => {
+  // Le modèle écrit parfois du Markdown malgré la consigne : [texte](lien) -> lien, **gras** -> gras
+  const clean = String(text||'')
+    .replace(/\[([^\]\n]{1,80})\]\((https?:\/\/[^)\s]+)\)/g, '$2')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1');
+  clean.split(/(https?:\/\/[^\s<>"]+)/g).forEach((part, i) => {
     if(i % 2 === 0){ if(part) el.appendChild(document.createTextNode(part)); return; }
     let url = part, tail = '';
     const m = url.match(/[).,;:!?»]+$/); if(m){ tail = m[0]; url = url.slice(0, -tail.length); }
