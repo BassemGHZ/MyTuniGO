@@ -3955,7 +3955,7 @@ function buildDetail(){
       <div style="display:flex;gap:8px;flex-wrap:wrap;">${h.annonceId?`<button onclick="copyPageLink(this)" style="background:none;border:1.5px solid var(--gray-300);border-radius:var(--r-md);padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer;">🔗 Partager</button>`:''}
       <button onclick="toggleFavorite(${h.id});render()" style="background:none;border:1.5px solid var(--gray-300);border-radius:var(--r-md);padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;color:var(--gray-700);transition:all .2s;" onmouseover="this.style.borderColor='#e74c3c'" onmouseout="this.style.borderColor='var(--gray-300)'">
         ${getFavIcon(h.id)} ${appState.favorites.includes(h.id)?'Sauvegardé':'Sauvegarder'}
-      </button></div>
+      </button>${h.annonceId?priceAlertButtonHTML(h,false):''}</div>
     </div>
     <div class="det-meta">
       <span style="background:var(--gray-100);color:var(--gray-700);font-size:13px;font-weight:700;padding:4px 12px;border-radius:20px;">${({'Hôtel':'🏨','Appartement':'🏢','Maison':'🏡','Studio':'🛋️','Chalet':'🏔️'})[h.type]||'🏠'} ${h.type||'Hébergement'}</span>
@@ -6337,6 +6337,7 @@ async function loadUserFavorites(){
     }
   });
   appState.favorites = resolved;
+  await loadPriceAlerts();
   if(appState.page==='favoris') navigate('favoris');
 }
 
@@ -6888,25 +6889,73 @@ function buildExcursionReservations(){
 
 
 /* ===================== FAVORIS PAGE ===================== */
-async function activatePriceAlerts(){
-  if(!auth.currentUser){openModal('login');return;}
-  const favHotels = hotels.filter(h=>appState.favorites.includes(h.id) && h.annonceId);
-  if(favHotels.length===0){
-    showToast('Ajoutez des favoris parmi les vraies annonces pour activer les alertes.','var(--red)');
-    return;
+// ── Alertes de prix, logement par logement (13/12/2026) ──────────────
+// Un favori n'est pas suivi automatiquement : le voyageur active la cloche
+// sur la fiche ou dans Mes favoris. Le prix suivi est le prix par nuit de
+// l'hôte au moment du clic. Les garde-fous (baisse ≥ 5 % ou 5 €, une alerte
+// par semaine) sont appliqués côté serveur.
+function hasPriceAlert(h){
+  return !!(auth.currentUser && h && h.annonceId && (appState.priceAlerts||[]).includes(h.annonceId));
+}
+function priceAlertButtonHTML(h, compact){
+  const on = hasPriceAlert(h);
+  const title = on ? 'Prix suivi : vous serez prévenu par e-mail s\'il baisse. Cliquez pour arrêter.'
+                   : 'Être prévenu par e-mail si le prix par nuit baisse';
+  if(compact){
+    return `<button data-alertbtn="compact" data-hid="${h.id}" onclick="event.stopPropagation();togglePriceAlert(${h.id})" title="${title}" style="position:absolute;top:10px;right:52px;background:rgba(255,255,255,.9);border:none;width:34px;height:34px;border-radius:50%;font-size:17px;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.15);${on?'':'filter:grayscale(1);opacity:.75;'}">${on?'🔔':'🔕'}</button>`;
   }
-  const rows = favHotels.map(h=>({
-    user_id: auth.currentUser.id,
-    annonce_id: h.annonceId,
-    tracked_price: h.hostPrice!=null ? h.hostPrice : h.price
-  }));
-  const { error } = await _sb.from('price_alerts').upsert(rows, { onConflict: 'user_id,annonce_id', ignoreDuplicates: true });
-  if(error){
-    console.error('activatePriceAlerts error:', error.message);
-    showToast('Erreur : '+error.message,'var(--red)');
-    return;
+  return `<button data-alertbtn="full" data-hid="${h.id}" onclick="togglePriceAlert(${h.id})" title="${title}" style="background:${on?'#e8f9f0':'none'};border:1.5px solid ${on?'#0d9e6e':'var(--gray-300)'};color:${on?'#0d9e6e':'var(--gray-700)'};border-radius:var(--r-md);padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">${on?'🔔 Prix suivi':'🔔 Alerte prix'}</button>`;
+}
+function refreshPriceAlertButtons(){
+  document.querySelectorAll('[data-alertbtn]').forEach(b=>{
+    const h = hotels.find(x=>String(x.id)===b.dataset.hid);
+    if(!h) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = priceAlertButtonHTML(h, b.dataset.alertbtn==='compact');
+    b.replaceWith(tmp.firstElementChild);
+  });
+}
+async function loadPriceAlerts(){
+  if(!auth.currentUser){ appState.priceAlerts = []; return; }
+  const { data, error } = await _sb.from('price_alerts').select('annonce_id').eq('user_id', auth.currentUser.id);
+  if(error){ console.warn('loadPriceAlerts:', error.message); return; }
+  appState.priceAlerts = (data||[]).map(r=>r.annonce_id);
+  refreshPriceAlertButtons();
+}
+async function togglePriceAlert(hId){
+  if(!auth.currentUser){ openModal('login'); showToast('Connectez-vous pour suivre le prix de ce logement','var(--blue)'); return; }
+  const h = hotels.find(x=>x.id===hId);
+  if(!h || !h.annonceId || appState._priceAlertBusy) return;
+  appState._priceAlertBusy = true;
+  const uid = auth.currentUser.id;
+  try{
+    if(hasPriceAlert(h)){
+      const { error } = await _sb.from('price_alerts').delete().eq('user_id', uid).eq('annonce_id', h.annonceId);
+      if(error) throw error;
+      appState.priceAlerts = appState.priceAlerts.filter(x=>x!==h.annonceId);
+      showToast('🔕 Vous ne suivez plus le prix de ce logement','var(--gray-700)');
+    } else {
+      const tracked = h.hostPrice!=null ? h.hostPrice : h.price;
+      const { error } = await _sb.from('price_alerts')
+        .upsert([{ user_id: uid, annonce_id: h.annonceId, tracked_price: tracked }], { onConflict: 'user_id,annonce_id', ignoreDuplicates: true });
+      if(error) throw error;
+      appState.priceAlerts = [...(appState.priceAlerts||[]), h.annonceId];
+      let msg = "🔔 Prix suivi : vous serez prévenu par e-mail s'il baisse";
+      // Si les alertes de prix étaient coupées dans le profil, on les réactive.
+      const { data: prefs } = await _sb.rpc('fn_my_email_prefs');
+      if(prefs && prefs.price_alerts===false){
+        const { error: e2 } = await _sb.rpc('fn_set_my_email_pref', { p_category:'price_alerts', p_enabled:true });
+        if(!e2) msg += ' (e-mails d\'alertes de prix réactivés)';
+      }
+      showToast(msg,'var(--green)');
+    }
+  }catch(e){
+    console.warn('togglePriceAlert:', e.message);
+    showToast("Impossible d'enregistrer. Réessayez.",'var(--red)');
+  }finally{
+    appState._priceAlertBusy = false;
+    refreshPriceAlertButtons();
   }
-  showToast('🔔 Alertes de prix activées pour '+favHotels.length+' favori'+(favHotels.length>1?'s':'')+' !','var(--green)');
 }
 
 function buildFavoris(){
@@ -6939,6 +6988,7 @@ function buildFavoris(){
         <div style="background:#fff;border-radius:var(--r-lg);overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.1);border:1px solid var(--gray-200);transition:transform .2s,box-shadow .2s;" onmouseover="this.style.transform='translateY(-4px)';this.style.boxShadow='0 8px 24px rgba(0,0,0,.15)'" onmouseout="this.style.transform='';this.style.boxShadow='0 1px 4px rgba(0,0,0,.1)'">
           <div style="position:relative;">
             <div style="height:180px;background:linear-gradient(135deg,#e8f4ff,#b3d4f0);display:flex;align-items:center;justify-content:center;font-size:60px;cursor:pointer;overflow:hidden;" onclick="navigate('detail',{selectedHotelId:${h.id}})">${photoOrEmoji(h)}</div>
+            ${h.annonceId?priceAlertButtonHTML(h,true):''}
             <button onclick="toggleFavorite(${h.id});navigate('favoris')" title="Retirer des favoris" style="position:absolute;top:10px;right:10px;background:rgba(255,255,255,.9);border:none;width:34px;height:34px;border-radius:50%;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.15);">❤️</button>
             ${h.discount>0?`<div style="position:absolute;top:10px;left:10px;background:#d40000;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:3px;">-${h.discount}%</div>`:''}
           </div>
@@ -6963,12 +7013,8 @@ function buildFavoris(){
       `).join('')}
     </div>
 
-    <div style="margin-top:28px;background:linear-gradient(135deg,var(--blue),var(--blue-l));border-radius:var(--r-lg);padding:22px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;">
-      <div>
-        <div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:4px;">💡 Activez les alertes de prix</div>
-        <div style="font-size:13px;color:rgba(255,255,255,.8);">Soyez notifié quand le prix de vos favoris baisse.</div>
-      </div>
-      <button onclick="activatePriceAlerts()" style="background:var(--yellow);color:var(--gray-900);padding:9px 20px;border-radius:var(--r-md);font-size:14px;font-weight:800;border:none;cursor:pointer;">Activer les alertes</button>
+    <div style="margin-top:24px;background:var(--gray-50);border:1px solid var(--gray-200);border-radius:var(--r-lg);padding:14px 18px;font-size:13px;color:var(--gray-600);line-height:1.6;">
+      🔔 <strong>Alertes de prix</strong> : touchez la cloche d'un logement pour être prévenu par e-mail quand son prix par nuit baisse (au moins 5 % ou 5 €, une alerte par semaine au maximum). Un favori n'est pas suivi tant que sa cloche est grisée.
     </div>
     `}
   </div>`;

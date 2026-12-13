@@ -1,12 +1,18 @@
 // =====================================================================
 // MyTunigo — Edge Function "notify-price-drop"
-// Alertes de baisse de prix sur les logements suivis en favoris.
+// Alertes de baisse de prix sur les logements dont le voyageur suit le prix (🔔).
 //
 // Appel (POST JSON), par la tâche planifiée fn_check_price_alerts() :
 //   { action: "check" }
 //       -> pour chaque alerte (price_alerts) dont le logement publié coûte
 //          maintenant moins cher que le prix suivi : e-mail au voyageur,
 //          puis le prix suivi est mis à jour (pas de double alerte).
+//
+// Garde-fous anti-spam (13/12/2026, même règle que fn_price_alert_due en base) :
+// alerte seulement si le prix a baissé d'au moins 5 % ou 5 € par rapport au
+// prix suivi, et au plus une alerte par logement et par voyageur tous les
+// 7 jours (price_alerts.last_notified_at). Sinon l'alerte attend : rien
+// n'est modifié, une vérification suivante l'enverra au prix du moment.
 //
 // RGPD (12/12/2026) : e-mail commercial. Envoyé seulement si le voyageur ne
 // s'est pas désinscrit (email_preferences.price_alerts, via fn_email_prefs_for) ;
@@ -88,7 +94,7 @@ function priceDropHtml(firstName: string, propName: string, oldPrice: number, ne
       <div style="font-size:18px;font-weight:700;margin-top:8px;">💰 Le prix a baissé !</div>
     </div>
     <div style="background:#fff;border-radius:0 0 12px 12px;padding:24px;border:1px solid #e9ecef;border-top:none;">
-      <div style="font-size:15px;line-height:1.65;margin-bottom:18px;">Bonjour ${esc(firstName)},<br><br>Bonne nouvelle : le prix de l'un de vos favoris vient de baisser.</div>
+      <div style="font-size:15px;line-height:1.65;margin-bottom:18px;">Bonjour ${esc(firstName)},<br><br>Bonne nouvelle : le prix d'un logement que vous suivez vient de baisser.</div>
       <div style="background:#f8f9fa;border-radius:8px;padding:16px;font-size:15px;">
         <div>🏠 <strong>${esc(propName)}</strong></div>
         <div style="margin-top:8px;">
@@ -99,14 +105,21 @@ function priceDropHtml(firstName: string, propName: string, oldPrice: number, ne
         </div>
       </div>
       <div style="text-align:center;margin:24px 0 8px;"><a href="${SITE}/?logement=${encodeURIComponent(annonceId)}" style="display:inline-block;background:#0071c2;color:#fff;text-decoration:none;font-weight:800;font-size:16px;padding:13px 28px;border-radius:8px;">Voir l'annonce</a></div>
-      <div style="font-size:13px;color:#6c757d;line-height:1.6;margin-top:16px;">Vous recevez cet e-mail car vous suivez ce logement dans vos favoris MyTunigo.<br>
+      <div style="font-size:13px;color:#6c757d;line-height:1.6;margin-top:16px;">Vous recevez cet e-mail car vous suivez le prix de ce logement sur MyTunigo. Pour arrêter, désactivez la cloche 🔔 sur sa fiche.<br>
         <a href="${esc(unsubUrl)}" style="color:#6c757d;">Ne plus recevoir les alertes de prix par e-mail</a></div>
     </div>
   </div></body></html>`;
 }
 
+const MIN_DROP_EUR = 5, MIN_DROP_PCT = 0.05, COOLDOWN_MS = 7 * 24 * 3600 * 1000;
+function alertDue(tracked: number, last: string | null | undefined, price: number): boolean {
+  if (!Number.isFinite(tracked) || !Number.isFinite(price) || !(price < tracked)) return false;
+  if (tracked - price < Math.min(MIN_DROP_EUR, tracked * MIN_DROP_PCT) - 1e-9) return false;
+  return !last || Date.now() - Date.parse(last) >= COOLDOWN_MS;
+}
+
 async function checkAlerts() {
-  const { data: alerts, error } = await admin.from("price_alerts").select("id,user_id,annonce_id,tracked_price");
+  const { data: alerts, error } = await admin.from("price_alerts").select("id,user_id,annonce_id,tracked_price,last_notified_at");
   if (error) return json({ error: error.message }, 500);
   if (!alerts?.length) return json({ ok: true, sent: 0, skipped: 0 });
 
@@ -126,11 +139,11 @@ async function checkAlerts() {
     const ann = annMap[al.annonce_id];
     if (!ann || ann.status !== "publiée") continue;
     const oldPrice = Number(al.tracked_price), newPrice = Number(ann.price_night);
-    if (!(newPrice < oldPrice)) continue;
+    if (!alertDue(oldPrice, al.last_notified_at, newPrice)) continue;
 
     // « Réserve » l'alerte : seul l'appel qui met à jour le prix suivi envoie l'e-mail.
     const { data: claimed, error: claimErr } = await admin.from("price_alerts")
-      .update({ tracked_price: newPrice })
+      .update({ tracked_price: newPrice, last_notified_at: new Date().toISOString() })
       .eq("id", al.id).eq("tracked_price", al.tracked_price).select("id");
     if (claimErr) return json({ error: claimErr.message, sent }, 500);
     if (!claimed?.length) continue;
@@ -144,7 +157,7 @@ async function checkAlerts() {
     if (await sendMail(prof?.email,
       // Prix dans l'objet : chaque alerte a un objet différent, Gmail ne la
       // regroupe pas avec les précédentes (sinon il masque le contenu répété).
-      `💰 ${ann.name ?? "Un de vos favoris"} : ${money(oldPrice)} € → ${money(newPrice)} € la nuit`.slice(0, 150),
+      `💰 ${ann.name ?? "Un logement suivi"} : ${money(oldPrice)} € → ${money(newPrice)} € la nuit`.slice(0, 150),
       priceDropHtml(prof?.first_name ?? "", ann.name ?? "", oldPrice, newPrice, String(ann.id), unsub), unsub)) sent++;
   }
   return json({ ok: true, sent, skipped });
